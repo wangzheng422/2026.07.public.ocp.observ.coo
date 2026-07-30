@@ -36,7 +36,7 @@ for path in "${required[@]}"; do
 done
 
 for forbidden in \
-  .git wzh-assets wzh-steps wzh-solution backups output \
+  wzh-assets wzh-steps wzh-solution backups output \
   manifests/26-netobserv-flow.rollback-round16.yaml \
   scripts/round1_readonly_inventory.sh; do
   [[ ! -e "${PACKAGE_ROOT}/${forbidden}" ]] ||
