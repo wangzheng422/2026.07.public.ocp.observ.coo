@@ -46,9 +46,13 @@ to a global Skill directory.
    ./install.sh
    ```
 
-   Omit `--install-operators` when the required CRDs already exist. Omit
-   `--enable-shared-changes` for a namespaced-only partial install. Use
-   `--skip-network` or `--skip-perses` when target prerequisites are unavailable.
+   The root entrypoint includes the isolated Demo Logging/Loki stack. When
+   calling `scripts/install.sh` directly, add `--install-demo-logging` on a
+   clean cluster. Omit `--install-operators` when the required CRDs already
+   exist. Omit `--enable-shared-changes` for a namespaced-only partial install.
+   Use `--skip-network` or `--skip-perses` when target prerequisites are
+   unavailable. Set `LOKI_STORAGE_CLASS` only when the cluster has no default
+   StorageClass or a different class is required.
 
 7. Verify:
 
@@ -71,9 +75,12 @@ to a global Skill directory.
 - Derive `CONSOLE_URL` and `APPS_DOMAIN` from `oc whoami --show-console`.
 - Apply Perses Dashboard/Datasource only after `UIPlugin/monitoring` creates the
   Perses CRDs.
-- Modify an existing ClusterLogForwarder only through the additive,
-  idempotent Namespace include in `scripts/install.sh`, and preserve its full
-  pre-change YAML.
+- Prefer the project-owned application-only ClusterLogForwarder and LokiStack
+  installed by `--install-demo-logging`. Modify a foreign ClusterLogForwarder
+  only through the additive, idempotent Namespace include in
+  `scripts/install.sh`, and preserve its full pre-change YAML.
+- Treat the bundled MinIO and `1x.demo` LokiStack as demonstration storage, not
+  a production logging architecture. Never export their generated credentials.
 - Do not patch Operator-generated Deployments, Services, ConfigMaps, RBAC,
   NetworkPolicies, Secrets, or ConsolePlugins. Change their source CR.
 - Do not install GPU Operator on a cluster without GPUs. Do not install Power
@@ -97,6 +104,10 @@ For complete customer Demo removal, preview the scope in
 ./uninstall.sh
 ```
 
-The wrapper removes project Namespaces and project-owned shared resources. It
-removes a Logging include only when the installer recorded that exact delta.
-Operators and foreign shared resources are preserved.
+The wrapper removes the project-owned LokiStack, application-only forwarder,
+Logging UIPlugin, Demo object store, project Namespaces, and project-owned
+shared resources. It removes a foreign Logging include only when the installer
+recorded that exact delta. Logging/Loki and all other Operators are retained
+unless the user explicitly runs
+`scripts/uninstall.sh --confirm --remove-project-operators`. Foreign resources
+are always preserved.

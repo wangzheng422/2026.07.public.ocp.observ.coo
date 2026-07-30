@@ -17,6 +17,14 @@ CLUSTER_LOG_FORWARDER_NAMESPACE = os.getenv(
 CLUSTER_LOG_FORWARDER_NAME = os.getenv("CLUSTER_LOG_FORWARDER_NAME", "").strip()
 LOKISTACK_NAMESPACE = os.getenv("LOKISTACK_NAMESPACE", "").strip()
 LOKISTACK_NAME = os.getenv("LOKISTACK_NAME", "").strip()
+LOGGING_READY = all(
+    (
+        CLUSTER_LOG_FORWARDER_NAMESPACE,
+        CLUSTER_LOG_FORWARDER_NAME,
+        LOKISTACK_NAMESPACE,
+        LOKISTACK_NAME,
+    )
+)
 if not APPS_DOMAIN:
     console_host = urllib.parse.urlparse(CONSOLE_URL).hostname or ""
     console_prefix = "console-openshift-console."
@@ -56,17 +64,41 @@ def route_url(route_name, namespace):
 
 SCENARIOS = [
     {
-        "id": "logs", "title": "1. Logs · Structured events", "status": "ready", "tone": "green",
-        "summary": "Deployment/coo-observe-traffic calls the sample API every five seconds, producing continuous JSON logs. When platform logging is available, the installer only adds coo-observe-lab to the selected application input and reuses the existing LokiStack. trace_id and span_id connect each event to its OTLP signals.",
+        "id": "logs",
+        "title": "1. Logs · Structured events",
+        "status": "ready" if LOGGING_READY else "prerequisite missing",
+        "tone": "green" if LOGGING_READY else "orange",
+        "summary": (
+            "Deployment/coo-observe-traffic calls the sample API every five seconds. "
+            "The application-only ClusterLogForwarder continuously collects its JSON "
+            "stdout into the isolated LokiStack, while the Logging UIPlugin exposes "
+            "search in OpenShift Console. trace_id and span_id connect indexed log "
+            "events to their traces."
+            if LOGGING_READY
+            else
+            "The Demo is producing pod stdout, but no ClusterLogForwarder and "
+            "LokiStack were discovered. Aggregated search is intentionally disabled "
+            "instead of being shown as ready. Install the complete logging phase or "
+            "inspect the Pod logs fallback."
+        ),
         "objects": [
-            *([object_link(f"ClusterLogForwarder/{CLUSTER_LOG_FORWARDER_NAME} (namespace include only)", "observability.openshift.io/v1", "ClusterLogForwarder", CLUSTER_LOG_FORWARDER_NAME, CLUSTER_LOG_FORWARDER_NAMESPACE)] if CLUSTER_LOG_FORWARDER_NAME else []),
-            *([object_link(f"LokiStack/{LOKISTACK_NAME} (reused, not modified)", "loki.grafana.com/v1", "LokiStack", LOKISTACK_NAME, LOKISTACK_NAMESPACE)] if LOKISTACK_NAME else []),
+            *([object_link(f"ClusterLogForwarder/{CLUSTER_LOG_FORWARDER_NAME} (application-only)", "observability.openshift.io/v1", "ClusterLogForwarder", CLUSTER_LOG_FORWARDER_NAME, CLUSTER_LOG_FORWARDER_NAMESPACE)] if CLUSTER_LOG_FORWARDER_NAME else []),
+            *([object_link(f"LokiStack/{LOKISTACK_NAME}", "loki.grafana.com/v1", "LokiStack", LOKISTACK_NAME, LOKISTACK_NAMESPACE)] if LOKISTACK_NAME else []),
+            *([object_link("UIPlugin/logging", "observability.openshift.io/v1alpha1", "UIPlugin", "logging")] if LOGGING_READY else []),
+            *([object_link("Deployment/coo-observe-minio (Demo object store)", "apps/v1", "Deployment", "coo-observe-minio", "coo-observe-logging")] if LOKISTACK_NAME == "coo-observe-loki" else []),
             object_link("Deployment/coo-observe-api", "apps/v1", "Deployment", "coo-observe-api", "coo-observe-lab"),
             object_link("Deployment/coo-observe-traffic (continuous generator)", "apps/v1", "Deployment", "coo-observe-traffic", "coo-observe-lab"),
             object_link("ServiceAccount/coo-observe-log-reader", "v1", "ServiceAccount", "coo-observe-log-reader", "coo-observe-lab"),
         ],
         "apis": ["GET /api/logs/v1/application/loki/api/v1/query_range", "GET /api/v1/namespaces/coo-observe-lab/pods/log"],
-        "links": [["View Pods", "/k8s/ns/coo-observe-lab/core~v1~Pod"], ["Open Observe Logs", "/monitoring/logs?namespace=coo-observe-lab"]],
+        "links": (
+            [
+                ["Open aggregated Logs", "/monitoring/logs?namespace=coo-observe-lab&q=%7B%20kubernetes_namespace_name%3D%22coo-observe-lab%22%20%7D%20%7C%20json"],
+                ["View Pods", "/k8s/ns/coo-observe-lab/core~v1~Pod"],
+            ]
+            if LOGGING_READY
+            else [["View Pods (stdout fallback)", "/k8s/ns/coo-observe-lab/core~v1~Pod"]]
+        ),
     },
     {
         "id": "metrics", "title": "2. Metrics · SLIs and alerts", "status": "ready", "tone": "green",

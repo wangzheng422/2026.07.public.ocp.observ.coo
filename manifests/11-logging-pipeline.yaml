@@ -1,0 +1,97 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+# Application-only collector for the isolated Demo Namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: coo-observe-collector
+  namespace: openshift-logging
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: coo-observe-logging-writer
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+subjects:
+- kind: ServiceAccount
+  name: coo-observe-collector
+  namespace: openshift-logging
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: logging-collector-logs-writer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: coo-observe-collect-application
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+subjects:
+- kind: ServiceAccount
+  name: coo-observe-collector
+  namespace: openshift-logging
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collect-application-logs
+---
+apiVersion: observability.openshift.io/v1
+kind: ClusterLogForwarder
+metadata:
+  name: coo-observe
+  namespace: openshift-logging
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  serviceAccount:
+    name: coo-observe-collector
+  inputs:
+  - name: coo-observe-application
+    type: application
+    application:
+      includes:
+      - namespace: coo-observe-lab
+  outputs:
+  - name: coo-observe-lokistack
+    type: lokiStack
+    lokiStack:
+      target:
+        name: coo-observe-loki
+        namespace: openshift-logging
+      dataModel: Viaq
+      authentication:
+        token:
+          from: serviceAccount
+    tls:
+      ca:
+        key: service-ca.crt
+        configMapName: openshift-service-ca.crt
+  pipelines:
+  - name: coo-observe-application
+    inputRefs:
+    - coo-observe-application
+    outputRefs:
+    - coo-observe-lokistack
+---
+apiVersion: observability.openshift.io/v1alpha1
+kind: UIPlugin
+metadata:
+  name: logging
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  type: Logging
+  logging:
+    lokiStack:
+      name: coo-observe-loki
+    logsLimit: 100
+    timeout: 30s
+    schema: viaq

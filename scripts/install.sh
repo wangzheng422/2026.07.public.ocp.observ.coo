@@ -5,6 +5,7 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 INSTALL_OPERATORS=false
+INSTALL_DEMO_LOGGING=false
 ENABLE_SHARED=false
 SKIP_NETWORK=false
 SKIP_PERSES=false
@@ -18,6 +19,8 @@ Safe default installs namespaced application, telemetry sources, and Portal.
 
 Options:
   --install-operators       Install COO, OTel, Tempo, and NetObserv Operators.
+  --install-demo-logging    Install isolated Logging 6.4, LokiStack, and Demo
+                            S3-compatible storage with generated credentials.
   --enable-shared-changes   Enable tracing/Perses UIPlugins, FlowCollector, and
                             additive ClusterLogForwarder namespace inclusion.
   --skip-network            Skip Network Observability.
@@ -26,13 +29,14 @@ Options:
   -h, --help                Show this help.
 
 Recommended full installation on a clean cluster:
-  scripts/install.sh --install-operators --enable-shared-changes
+  scripts/install.sh --install-operators --install-demo-logging --enable-shared-changes
 USAGE
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --install-operators) INSTALL_OPERATORS=true ;;
+    --install-demo-logging) INSTALL_DEMO_LOGGING=true ;;
     --enable-shared-changes) ENABLE_SHARED=true ;;
     --skip-network) SKIP_NETWORK=true ;;
     --skip-perses) SKIP_PERSES=true ;;
@@ -45,6 +49,7 @@ done
 
 preflight_args=()
 [[ "${INSTALL_OPERATORS}" == true ]] && preflight_args+=(--install-operators)
+[[ "${INSTALL_DEMO_LOGGING}" == true ]] && preflight_args+=(--install-demo-logging)
 [[ "${ENABLE_SHARED}" == true ]] && preflight_args+=(--enable-shared-changes)
 [[ "${SKIP_NETWORK}" == true ]] && preflight_args+=(--skip-network)
 [[ "${SKIP_PERSES}" == true ]] && preflight_args+=(--skip-perses)
@@ -54,16 +59,109 @@ if [[ "${PLAN_ONLY}" == true ]]; then
   cat <<PLAN
 [coo-observe] Plan only; no resources changed.
 1. Optional Operator bootstrap: ${INSTALL_OPERATORS}
-2. Namespaces, quotas, generated source ConfigMaps
-3. Tempo/OTel RBAC, core workloads, UWM metrics and alerts
-4. Shared tracing/logging changes: ${ENABLE_SHARED}
-5. Network Observability: $([[ "${SKIP_NETWORK}" == true ]] && echo skipped || echo requested)
-6. Perses: $([[ "${SKIP_PERSES}" == true ]] && echo skipped || echo requested)
-7. OAuth Portal with fresh cookie Secret and dynamic Console/apps domain
-8. Rollout and signal verification
+2. Complete aggregate Logging stack: ${INSTALL_DEMO_LOGGING}
+3. Namespaces, quotas, generated source ConfigMaps
+4. Tempo/OTel RBAC, core workloads, UWM metrics and alerts
+5. Shared tracing/logging changes: ${ENABLE_SHARED}
+6. Network Observability: $([[ "${SKIP_NETWORK}" == true ]] && echo skipped || echo requested)
+7. Perses: $([[ "${SKIP_PERSES}" == true ]] && echo skipped || echo requested)
+8. OAuth Portal with fresh cookie Secret and dynamic Console/apps domain
+9. Rollout and real signal verification
 PLAN
   exit 0
 fi
+
+install_demo_logging() {
+  ensure_operator_namespace "${LOKI_OPERATOR_NS}"
+  apply_manifest "${REPO_ROOT}/manifests/06-loki-operator.yaml"
+  wait_for_subscription "${LOKI_OPERATOR_NS}" loki-operator 900s
+  wait_for_crd lokistacks.loki.grafana.com 900s
+
+  ensure_namespace_exists "${LOG_STORE_NS}"
+  ensure_operator_namespace "${LOGGING_NS}"
+
+  if ! resource_exists secret coo-observe-minio-root "${LOG_STORE_NS}"; then
+    log "Generating Demo object-store credentials"
+    local root_password
+    root_password="$(openssl rand -hex 24)"
+    oc_cmd create secret generic coo-observe-minio-root \
+      -n "${LOG_STORE_NS}" \
+      --from-literal=root_user=cooobserve \
+      --from-literal=root_password="${root_password}"
+  fi
+  label_generated secret coo-observe-minio-root "${LOG_STORE_NS}"
+
+  if resource_exists job coo-observe-minio-bucket "${LOG_STORE_NS}"; then
+    local bucket_complete
+    bucket_complete="$(oc_cmd get job coo-observe-minio-bucket \
+      -n "${LOG_STORE_NS}" -o jsonpath='{.status.succeeded}' 2>/dev/null || true)"
+    if [[ "${bucket_complete}" != "1" ]]; then
+      local bucket_owner
+      bucket_owner="$(resource_owner job coo-observe-minio-bucket "${LOG_STORE_NS}")"
+      [[ "${bucket_owner}" == "${OWNER_LABEL_VALUE}" ]] ||
+        die "Refusing to replace foreign Job/${LOG_STORE_NS}/coo-observe-minio-bucket"
+      log "Replacing incomplete Demo object-store bucket Job"
+      oc_cmd delete job coo-observe-minio-bucket -n "${LOG_STORE_NS}"
+    fi
+  fi
+
+  apply_manifest "${REPO_ROOT}/manifests/07-demo-object-store.yaml"
+  oc_cmd rollout status deployment/coo-observe-minio \
+    -n "${LOG_STORE_NS}" --timeout=600s
+  oc_cmd wait --for=condition=Complete job/coo-observe-minio-bucket \
+    -n "${LOG_STORE_NS}" --timeout=600s
+
+  local object_store_user object_store_password
+  object_store_user="$(oc_cmd get secret coo-observe-minio-root \
+    -n "${LOG_STORE_NS}" -o json |
+    python -c 'import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)["data"]["root_user"]).decode())')"
+  object_store_password="$(oc_cmd get secret coo-observe-minio-root \
+    -n "${LOG_STORE_NS}" -o json |
+    python -c 'import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)["data"]["root_password"]).decode())')"
+
+  if ! resource_exists secret coo-observe-loki-s3 "${LOGGING_NS}"; then
+    log "Creating LokiStack object-store Secret without exposing credentials"
+    oc_cmd create secret generic coo-observe-loki-s3 -n "${LOGGING_NS}" \
+      --from-literal=bucketnames=coo-observe-loki \
+      --from-literal=endpoint="http://coo-observe-minio.${LOG_STORE_NS}.svc:9000" \
+      --from-literal=access_key_id="${object_store_user}" \
+      --from-literal=access_key_secret="${object_store_password}" \
+      --from-literal=forcepathstyle=true
+  fi
+  label_generated secret coo-observe-loki-s3 "${LOGGING_NS}"
+  unset object_store_user object_store_password
+
+  local storage_class
+  storage_class="${LOKI_STORAGE_CLASS:-$(default_storage_class)}"
+  [[ -n "${storage_class}" ]] ||
+    die "No default StorageClass; set LOKI_STORAGE_CLASS explicitly"
+  resource_exists storageclass "${storage_class}" ||
+    die "LOKI_STORAGE_CLASS ${storage_class} does not exist"
+  log "Applying LokiStack with StorageClass ${storage_class}"
+  python -c \
+    'import pathlib,sys; print(pathlib.Path(sys.argv[1]).read_text().replace("__LOKI_STORAGE_CLASS__", sys.argv[2]))' \
+    "${REPO_ROOT}/manifests/08-lokistack.yaml" "${storage_class}" |
+    oc_cmd apply -f -
+  wait_for_ready_condition lokistack "${PROJECT_LOKISTACK_NAME}" \
+    "${LOGGING_NS}" 900s
+
+  apply_manifest "${REPO_ROOT}/manifests/09-logging-operator.yaml"
+  wait_for_subscription "${LOGGING_NS}" cluster-logging 900s
+  wait_for_crd clusterlogforwarders.observability.openshift.io 900s
+  wait_for_clusterrole logging-collector-logs-writer 600s
+  wait_for_clusterrole collect-application-logs 600s
+
+  apply_manifest "${REPO_ROOT}/manifests/11-logging-pipeline.yaml"
+  wait_for_ready_condition clusterlogforwarder \
+    "${PROJECT_LOG_FORWARDER_NAME}" "${LOGGING_NS}" 600s
+
+  CLUSTER_LOG_FORWARDER_NAMESPACE="${LOGGING_NS}"
+  CLUSTER_LOG_FORWARDER_NAME="${PROJECT_LOG_FORWARDER_NAME}"
+  LOKISTACK_NAMESPACE="${LOGGING_NS}"
+  LOKISTACK_NAME="${PROJECT_LOKISTACK_NAME}"
+  export CLUSTER_LOG_FORWARDER_NAMESPACE CLUSTER_LOG_FORWARDER_NAME
+  export LOKISTACK_NAMESPACE LOKISTACK_NAME
+}
 
 resolve_logging_configuration ||
   die "Logging source discovery is ambiguous; set the documented environment variables"
@@ -77,6 +175,10 @@ if [[ "${INSTALL_OPERATORS}" == true ]]; then
   wait_for_crd opentelemetrycollectors.opentelemetry.io 900s
   wait_for_crd instrumentations.opentelemetry.io 900s
   wait_for_crd tempomonolithics.tempo.grafana.com 900s
+fi
+
+if [[ "${INSTALL_DEMO_LOGGING}" == true ]]; then
+  install_demo_logging
 fi
 
 apply_manifest "${REPO_ROOT}/manifests/00-namespaces.yaml"
@@ -149,6 +251,13 @@ patch_log_forwarder() {
     warn "Skipping logging include: ClusterLogForwarder ${namespace}/${name} is absent"
     return 0
   fi
+  local forwarder_owner
+  forwarder_owner="$(resource_owner clusterlogforwarder "${name}" "${namespace}")"
+  if [[ "${forwarder_owner}" == "${OWNER_LABEL_VALUE}" &&
+    "${namespace}/${name}" == "${LOGGING_NS}/${PROJECT_LOG_FORWARDER_NAME}" ]]; then
+    log "Project ClusterLogForwarder already selects ${LAB_NS}; no shared patch is required"
+    return 0
+  fi
 
   local input_index input_name includes_type already patch
   input_index="$(oc_cmd get clusterlogforwarder "${name}" -n "${namespace}" -o json |
@@ -163,7 +272,8 @@ patch_log_forwarder() {
 
   already="$(oc_cmd get clusterlogforwarder "${name}" -n "${namespace}" -o json |
     jq -r --arg ns "${LAB_NS}" --argjson i "${input_index}" \
-      '(.spec.inputs[$i].application.includes // []) | index($ns) != null')"
+      'any((.spec.inputs[$i].application.includes // [])[];
+        . == $ns or (.namespace? == $ns))')"
   if [[ "${already}" == "true" ]]; then
     log "ClusterLogForwarder already includes ${LAB_NS}"
     return 0
@@ -178,10 +288,12 @@ patch_log_forwarder() {
       '.spec.inputs[$i].application.includes | type' 2>/dev/null || echo null)"
   if [[ "${includes_type}" == "array" ]]; then
     patch="$(jq -cn --arg path "/spec/inputs/${input_index}/application/includes/-" \
-      --arg value "${LAB_NS}" '[{op:"add",path:$path,value:$value}]')"
+      --arg value "${LAB_NS}" \
+      '[{op:"add",path:$path,value:{namespace:$value}}]')"
   else
     patch="$(jq -cn --arg path "/spec/inputs/${input_index}/application/includes" \
-      --arg value "${LAB_NS}" '[{op:"add",path:$path,value:[$value]}]')"
+      --arg value "${LAB_NS}" \
+      '[{op:"add",path:$path,value:[{namespace:$value}]}]')"
   fi
   oc_cmd patch clusterlogforwarder "${name}" -n "${namespace}" \
     --type=json -p "${patch}"
@@ -226,7 +338,16 @@ if [[ "${SKIP_NETWORK}" == false ]]; then
       --dry-run=client -o yaml |
       oc_cmd apply --server-side --field-manager=coo-observe-installer -f -
     label_generated configmap coo-network-demo-source "${LAB_NS}"
-    apply_manifest "${REPO_ROOT}/manifests/26-netobserv-flow.yaml"
+    if resource_exists namespace netobserv &&
+      [[ "$(resource_owner namespace netobserv)" != "${OWNER_LABEL_VALUE}" ]]; then
+      log "Preserving Operator-managed Namespace/netobserv metadata"
+      python -c \
+        'import pathlib,sys; print(pathlib.Path(sys.argv[1]).read_text().split("\n---\n", 1)[1])' \
+        "${REPO_ROOT}/manifests/26-netobserv-flow.yaml" |
+        oc_cmd apply -f -
+    else
+      apply_manifest "${REPO_ROOT}/manifests/26-netobserv-flow.yaml"
+    fi
     apply_manifest "${REPO_ROOT}/manifests/27-netobserv-demo.yaml"
     apply_manifest "${REPO_ROOT}/manifests/28-netobserv-flowmetric.yaml"
   else
@@ -282,6 +403,7 @@ oc_cmd set env deployment/coo-observe-portal -n "${PORTAL_NS}" \
 
 verify_args=()
 [[ "${ENABLE_SHARED}" == true ]] && verify_args+=(--expect-shared)
+[[ "${ENABLE_SHARED}" == true ]] && verify_args+=(--expect-logging)
 [[ "${SKIP_NETWORK}" == true || "${ENABLE_SHARED}" == false ]] &&
   verify_args+=(--skip-network)
 [[ "${SKIP_PERSES}" == true || "${ENABLE_SHARED}" == false ]] &&

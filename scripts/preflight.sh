@@ -5,6 +5,7 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 INSTALL_OPERATORS=false
+INSTALL_DEMO_LOGGING=false
 ENABLE_SHARED=false
 SKIP_NETWORK=false
 SKIP_PERSES=false
@@ -15,6 +16,8 @@ Usage: scripts/preflight.sh [options]
 
 Options:
   --install-operators       Allow missing COO, OTel, Tempo, and NetObserv CRDs.
+  --install-demo-logging    Bootstrap isolated Logging 6.4, LokiStack, and
+                            Demo S3-compatible storage when no backend exists.
   --enable-shared-changes   Validate cluster-scoped UIPlugin/FlowCollector changes.
   --skip-network            Skip Network Observability prerequisites.
   --skip-perses             Skip Perses prerequisites.
@@ -25,6 +28,7 @@ USAGE
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --install-operators) INSTALL_OPERATORS=true ;;
+    --install-demo-logging) INSTALL_DEMO_LOGGING=true ;;
     --enable-shared-changes) ENABLE_SHARED=true ;;
     --skip-network) SKIP_NETWORK=true ;;
     --skip-perses) SKIP_PERSES=true ;;
@@ -55,6 +59,12 @@ for ns in "${LAB_NS}" "${PORTAL_NS}"; do
       die "Namespace/${ns} already exists without the project owner label"
   fi
 done
+
+if resource_exists namespace "${LOG_STORE_NS}"; then
+  owner="$(resource_owner namespace "${LOG_STORE_NS}")"
+  [[ "${owner}" == "${OWNER_LABEL_VALUE}" ]] ||
+    die "Namespace/${LOG_STORE_NS} already exists without the project owner label"
+fi
 
 assert_owned_or_absent configmap coo-observe-install-state "${LAB_NS}"
 
@@ -117,6 +127,34 @@ if [[ "${INSTALL_OPERATORS}" == true ]]; then
   fi
 fi
 
+if [[ "${INSTALL_DEMO_LOGGING}" == true ]]; then
+  check_operator_namespace "${LOKI_OPERATOR_NS}" \
+    loki-operator loki-operator loki-operator
+  check_operator_namespace "${LOGGING_NS}" \
+    cluster-logging cluster-logging cluster-logging
+
+  for target in \
+    "lokistack/${PROJECT_LOKISTACK_NAME}/${LOGGING_NS}" \
+    "clusterlogforwarder/${PROJECT_LOG_FORWARDER_NAME}/${LOGGING_NS}" \
+    "serviceaccount/coo-observe-collector/${LOGGING_NS}" \
+    "secret/coo-observe-loki-s3/${LOGGING_NS}" \
+    "secret/coo-observe-minio-root/${LOG_STORE_NS}"; do
+    kind="${target%%/*}"
+    rest="${target#*/}"
+    name="${rest%%/*}"
+    namespace="${rest#*/}"
+    assert_owned_or_absent "${kind}" "${name}" "${namespace}"
+  done
+  for target in \
+    "clusterrolebinding/coo-observe-logging-writer" \
+    "clusterrolebinding/coo-observe-collect-application" \
+    "uiplugin/logging"; do
+    kind="${target%%/*}"
+    name="${target#*/}"
+    assert_owned_or_absent "${kind}" "${name}"
+  done
+fi
+
 uwm_pods="$(oc_cmd get pods -n openshift-user-workload-monitoring \
   -l app.kubernetes.io/part-of=openshift-monitoring \
   --no-headers 2>/dev/null || true)"
@@ -146,11 +184,11 @@ if [[ "${ENABLE_SHARED}" == true ]]; then
   if [[ "${SKIP_NETWORK}" == false ]] && resource_exists namespace netobserv; then
     owner="$(resource_owner namespace netobserv)"
     if [[ "${owner}" != "${OWNER_LABEL_VALUE}" ]]; then
-      netobserv_managed="$(oc_cmd get namespace netobserv \
-        -o jsonpath='{.metadata.labels.netobserv-managed}' 2>/dev/null || true)"
       flowcollector_owner="$(resource_owner flowcollector cluster)"
-      [[ "${netobserv_managed}" == "true" &&
-        "${flowcollector_owner}" == "${OWNER_LABEL_VALUE}" ]] ||
+      flowcollector_namespace="$(oc_cmd get flowcollector cluster \
+        -o jsonpath='{.spec.namespace}' 2>/dev/null || true)"
+      [[ "${flowcollector_owner}" == "${OWNER_LABEL_VALUE}" &&
+        "${flowcollector_namespace}" == "netobserv" ]] ||
         die "Namespace/netobserv already exists and is not owned by this project"
       log "Reusing Operator-managed Namespace/netobserv for the owned FlowCollector"
     fi
@@ -169,16 +207,20 @@ if ! resolve_logging_configuration; then
     die "Logging source discovery is ambiguous; set the documented environment variables"
 fi
 
-if [[ -z "${CLUSTER_LOG_FORWARDER_NAME}" ]] ||
+if [[ "${INSTALL_DEMO_LOGGING}" == true ]]; then
+  log "Aggregate logging will be installed and must pass live verification"
+elif [[ -z "${CLUSTER_LOG_FORWARDER_NAME}" ]] ||
   ! resource_exists clusterlogforwarder "${CLUSTER_LOG_FORWARDER_NAME}" \
     "${CLUSTER_LOG_FORWARDER_NAMESPACE}"; then
-  warn "ClusterLogForwarder not found; Observe Logs forwarding will be skipped"
+  die "ClusterLogForwarder not found; use --install-demo-logging or supply an existing backend"
 else
   log "ClusterLogForwarder: ${CLUSTER_LOG_FORWARDER_NAMESPACE}/${CLUSTER_LOG_FORWARDER_NAME}"
 fi
-if [[ -z "${LOKISTACK_NAME}" ]] ||
+if [[ "${INSTALL_DEMO_LOGGING}" == true ]]; then
+  :
+elif [[ -z "${LOKISTACK_NAME}" ]] ||
   ! resource_exists lokistack "${LOKISTACK_NAME}" "${LOKISTACK_NAMESPACE}"; then
-  warn "LokiStack not found; install a platform logging backend before validating Logs"
+  die "LokiStack not found; use --install-demo-logging or supply an existing backend"
 else
   log "LokiStack: ${LOKISTACK_NAMESPACE}/${LOKISTACK_NAME}"
 fi

@@ -1,0 +1,194 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+# Demo-only S3-compatible object storage for the isolated short-retention LokiStack.
+# Root credentials are generated at install time and referenced from a Secret.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: coo-observe-logging
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: coo-observe-logging-budget
+  namespace: coo-observe-logging
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 3Gi
+    limits.cpu: "4"
+    limits.memory: 6Gi
+    pods: "10"
+    persistentvolumeclaims: "3"
+    requests.storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coo-observe-minio
+  namespace: coo-observe-logging
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-observe-minio
+  namespace: coo-observe-logging
+  labels:
+    app: coo-observe-minio
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coo-observe-minio
+  template:
+    metadata:
+      labels:
+        app: coo-observe-minio
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: minio
+        image: quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z
+        args:
+        - server
+        - /data
+        - --console-address
+        - :9001
+        env:
+        - name: MINIO_ROOT_USER
+          valueFrom:
+            secretKeyRef:
+              name: coo-observe-minio-root
+              key: root_user
+        - name: MINIO_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: coo-observe-minio-root
+              key: root_password
+        ports:
+        - name: s3
+          containerPort: 9000
+        - name: console
+          containerPort: 9001
+        readinessProbe:
+          httpGet:
+            path: /minio/health/ready
+            port: s3
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: /minio/health/live
+            port: s3
+          initialDelaySeconds: 20
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: "1"
+            memory: 1Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: coo-observe-minio
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coo-observe-minio
+  namespace: coo-observe-logging
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  selector:
+    app: coo-observe-minio
+  ports:
+  - name: s3
+    port: 9000
+    targetPort: s3
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: coo-observe-minio-bucket
+  namespace: coo-observe-logging
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app: coo-observe-minio-bucket
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      restartPolicy: OnFailure
+      containers:
+      - name: mc
+        image: quay.io/minio/mc:RELEASE.2025-04-16T18-13-26Z
+        command:
+        - /bin/sh
+        - -ec
+        - |
+          until mc alias set demo http://coo-observe-minio:9000 \
+            "${MINIO_ROOT_USER}" "${MINIO_ROOT_PASSWORD}"; do
+            sleep 3
+          done
+          mc mb --ignore-existing demo/coo-observe-loki
+        env:
+        - name: MC_CONFIG_DIR
+          value: /tmp/.mc
+        - name: MINIO_ROOT_USER
+          valueFrom:
+            secretKeyRef:
+              name: coo-observe-minio-root
+              key: root_user
+        - name: MINIO_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: coo-observe-minio-root
+              key: root_password
+        resources:
+          requests:
+            cpu: 25m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL

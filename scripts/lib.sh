@@ -8,6 +8,11 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 OC_BIN="${OC_BIN:-oc}"
 LAB_NS="${LAB_NS:-coo-observe-lab}"
 PORTAL_NS="${PORTAL_NS:-coo-observe-portal}"
+LOG_STORE_NS="${LOG_STORE_NS:-coo-observe-logging}"
+LOGGING_NS="${LOGGING_NS:-openshift-logging}"
+LOKI_OPERATOR_NS="${LOKI_OPERATOR_NS:-openshift-operators-redhat}"
+PROJECT_LOKISTACK_NAME="${PROJECT_LOKISTACK_NAME:-coo-observe-loki}"
+PROJECT_LOG_FORWARDER_NAME="${PROJECT_LOG_FORWARDER_NAME:-coo-observe}"
 OWNER_LABEL_KEY="wzh.openshift.io/owner"
 OWNER_LABEL_VALUE="coo-observe-project"
 
@@ -123,6 +128,65 @@ wait_for_service_endpoints() {
   done
 }
 
+wait_for_subscription() {
+  local namespace="$1"
+  local name="$2"
+  local timeout="${3:-900s}"
+  local timeout_seconds poll_interval deadline csv phase
+  case "${timeout}" in
+    *s) timeout_seconds="${timeout%s}" ;;
+    *m) timeout_seconds="$(( ${timeout%m} * 60 ))" ;;
+    *) timeout_seconds="${timeout}" ;;
+  esac
+  poll_interval="${SUBSCRIPTION_POLL_INTERVAL_SECONDS:-10}"
+  deadline="$((SECONDS + timeout_seconds))"
+
+  log "Waiting for Subscription ${namespace}/${name}"
+  while true; do
+    csv="$(oc_cmd get subscription "${name}" -n "${namespace}" \
+      -o jsonpath='{.status.installedCSV}' 2>/dev/null || true)"
+    if [[ -n "${csv}" ]]; then
+      phase="$(oc_cmd get csv "${csv}" -n "${namespace}" \
+        -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+      [[ "${phase}" == "Succeeded" ]] && return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      die "Timed out waiting for Subscription ${namespace}/${name}"
+    fi
+    sleep "${poll_interval}"
+  done
+}
+
+wait_for_ready_condition() {
+  local kind="$1"
+  local name="$2"
+  local namespace="$3"
+  local timeout="${4:-900s}"
+  log "Waiting for ${kind} ${namespace}/${name} Ready"
+  oc_cmd wait --for=condition=Ready "${kind}/${name}" -n "${namespace}" \
+    --timeout="${timeout}"
+}
+
+wait_for_clusterrole() {
+  local name="$1"
+  local timeout="${2:-600s}"
+  local timeout_seconds poll_interval deadline
+  case "${timeout}" in
+    *s) timeout_seconds="${timeout%s}" ;;
+    *m) timeout_seconds="$(( ${timeout%m} * 60 ))" ;;
+    *) timeout_seconds="${timeout}" ;;
+  esac
+  poll_interval="${CRD_POLL_INTERVAL_SECONDS:-5}"
+  deadline="$((SECONDS + timeout_seconds))"
+  log "Waiting for ClusterRole/${name}"
+  while ! resource_exists clusterrole "${name}"; do
+    if (( SECONDS >= deadline )); then
+      die "Timed out waiting for ClusterRole/${name}"
+    fi
+    sleep "${poll_interval}"
+  done
+}
+
 apply_manifest() {
   local file="$1"
   log "Applying ${file#${REPO_ROOT}/}"
@@ -139,6 +203,20 @@ ensure_namespace_exists() {
   oc_cmd create namespace "${namespace}"
 }
 
+ensure_operator_namespace() {
+  local namespace="$1"
+  if resource_exists namespace "${namespace}"; then
+    log "Reusing Namespace/${namespace} without adopting it"
+    return 0
+  fi
+  log "Creating operator Namespace/${namespace}"
+  oc_cmd create namespace "${namespace}"
+  oc_cmd label namespace "${namespace}" \
+    "openshift.io/cluster-monitoring=true" --overwrite
+  oc_cmd annotate namespace "${namespace}" \
+    "wzh.openshift.io/created-by=coo-observe-installer" --overwrite
+}
+
 label_generated() {
   local kind="$1"
   local name="$2"
@@ -150,6 +228,14 @@ label_generated() {
 
 console_url() {
   oc_cmd whoami --show-console
+}
+
+default_storage_class() {
+  oc_cmd get storageclass -o json |
+    jq -r 'first(.items[] |
+      select(.metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true" or
+             .metadata.annotations["storageclass.beta.kubernetes.io/is-default-class"] == "true") |
+      .metadata.name) // empty'
 }
 
 resolve_logging_configuration() {
@@ -170,6 +256,14 @@ resolve_logging_configuration() {
   fi
 
   if [[ -z "${CLUSTER_LOG_FORWARDER_NAME}" ]]; then
+    if resource_exists clusterlogforwarder "${PROJECT_LOG_FORWARDER_NAME}" \
+      "${LOGGING_NS}"; then
+      CLUSTER_LOG_FORWARDER_NAMESPACE="${LOGGING_NS}"
+      CLUSTER_LOG_FORWARDER_NAME="${PROJECT_LOG_FORWARDER_NAME}"
+    fi
+  fi
+
+  if [[ -z "${CLUSTER_LOG_FORWARDER_NAME}" ]]; then
     source="$(oc_cmd get clusterlogforwarder -A -o json 2>/dev/null ||
       printf '{"items":[]}\n')"
     count="$(jq '[.items[] |
@@ -183,6 +277,13 @@ resolve_logging_configuration() {
     elif [[ "${count}" -gt 1 ]]; then
       warn "Multiple ClusterLogForwarders have application inputs; set CLUSTER_LOG_FORWARDER_NAMESPACE and CLUSTER_LOG_FORWARDER_NAME"
       return 2
+    fi
+  fi
+
+  if [[ -z "${LOKISTACK_NAME}" ]]; then
+    if resource_exists lokistack "${PROJECT_LOKISTACK_NAME}" "${LOGGING_NS}"; then
+      LOKISTACK_NAMESPACE="${LOGGING_NS}"
+      LOKISTACK_NAME="${PROJECT_LOKISTACK_NAME}"
     fi
   fi
 

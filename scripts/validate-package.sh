@@ -78,7 +78,11 @@ credential_patterns = [
     re.compile(r"client-key-data", re.I),
     re.compile(r"BEGIN (?:RSA |OPENSSH )?PRIVATE KEY", re.I),
     re.compile(r"AKIA[0-9A-Z]{16}"),
-    re.compile(r"password\s*=\s*\S+", re.I),
+    re.compile(
+        r"(?im)^\s*(?:password|root_password|client_secret)\s*[:=]\s*"
+        r"[\"']?(?!\$\{|\$\(|<|REDACTED|generated)"
+        r"[A-Za-z0-9+/=_-]{12,}"
+    ),
 ]
 excluded = {root / "scripts/validate-package.sh"}
 for path in root.rglob("*"):

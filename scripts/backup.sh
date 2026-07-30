@@ -131,10 +131,15 @@ CLUSTER_RESOURCES=(
   uiplugin/distributed-tracing
   uiplugin/monitoring
   flowcollector/cluster
+  clusterrolebinding/coo-observe-logging-writer
+  clusterrolebinding/coo-observe-collect-application
+  uiplugin/logging
 )
 
 collect_cluster "${OUTPUT_DIR}/namespaces.json" \
-  "namespace/${LAB_NS}" "namespace/${PORTAL_NS}" "namespace/netobserv"
+  "namespace/${LAB_NS}" "namespace/${PORTAL_NS}" \
+  "namespace/${LOG_STORE_NS}" "namespace/${LOGGING_NS}" \
+  "namespace/${LOKI_OPERATOR_NS}" "namespace/netobserv"
 collect_namespaced "${LAB_NS}" "${OUTPUT_DIR}/lab-source.json" "${LAB_RESOURCES[@]}"
 collect_namespaced "${PORTAL_NS}" "${OUTPUT_DIR}/portal-source-raw.json" "${PORTAL_RESOURCES[@]}"
 python "${SCRIPT_DIR}/sanitize-k8s-json.py" --portable \
@@ -143,6 +148,22 @@ rm "${OUTPUT_DIR}/portal-source-raw.json"
 collect_cluster "${OUTPUT_DIR}/cluster-source.json" "${CLUSTER_RESOURCES[@]}"
 collect_namespaced netobserv "${OUTPUT_DIR}/netobserv-source.json" \
   flowmetric/coo-network-service-bytes
+collect_namespaced "${LOG_STORE_NS}" "${OUTPUT_DIR}/demo-object-store-source.json" \
+  resourcequota/coo-observe-logging-budget \
+  persistentvolumeclaim/coo-observe-minio \
+  deployment/coo-observe-minio \
+  service/coo-observe-minio \
+  job/coo-observe-minio-bucket
+collect_namespaced "${LOGGING_NS}" "${OUTPUT_DIR}/logging-source.json" \
+  serviceaccount/coo-observe-collector \
+  lokistack/coo-observe-loki \
+  clusterlogforwarder/coo-observe \
+  operatorgroup/cluster-logging \
+  subscription/cluster-logging
+collect_namespaced "${LOKI_OPERATOR_NS}" \
+  "${OUTPUT_DIR}/operator-loki-source.json" \
+  operatorgroup/loki-operator \
+  subscription/loki-operator
 
 collect_namespaced openshift-cluster-observability-operator \
   "${OUTPUT_DIR}/operator-coo-source.json" \
@@ -179,7 +200,9 @@ fi
 
 {
   printf 'namespace\tname\ttype\towners\n'
-  for ns in "${LAB_NS}" "${PORTAL_NS}" netobserv; do
+  for ns in "${LAB_NS}" "${PORTAL_NS}" "${LOG_STORE_NS}" \
+    "${LOGGING_NS}" "${LOKI_OPERATOR_NS}" netobserv; do
+    resource_exists namespace "${ns}" || continue
     oc_cmd get secret -n "${ns}" -o json |
       jq -r --arg ns "${ns}" '.items[] |
         [$ns, .metadata.name, .type,
@@ -192,7 +215,8 @@ fi
   printf 'kind\tnamespace\tname\towners\n'
   for file in \
     namespaces.json lab-source.json portal-source.json \
-    cluster-source.json netobserv-source.json \
+    cluster-source.json netobserv-source.json demo-object-store-source.json \
+    logging-source.json operator-loki-source.json \
     operator-coo-source.json operator-otel-source.json \
     operator-tempo-source.json operator-netobserv-source.json; do
     jq -r '.items[] |
@@ -217,6 +241,11 @@ Operator-generated children.
 - `portal-source.json`: Portal sources with cluster-assigned Route host removed.
 - `cluster-source.json`: project-owned RBAC, UIPlugin and FlowCollector sources.
 - `netobserv-source.json`: project FlowMetric.
+- `demo-object-store-source.json`: project MinIO deployment, service, PVC,
+  bucket Job, and quota without credentials.
+- `logging-source.json`: project LokiStack, ClusterLogForwarder, collector
+  ServiceAccount, and Logging Operator sources.
+- `operator-loki-source.json`: project Loki Operator source.
 - `operator-*-source.json`: OLM OperatorGroup and Subscription source snapshots.
 - `shared-clusterlogforwarder.json`: context-only full shared forwarding source.
 - `shared-lokistack-context.json`: context-only shared LokiStack source.

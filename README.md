@@ -20,8 +20,10 @@ traffic, and an OpenShift OAuth Portal with guided Console workflows.
 - one-command plan, install, verification, backup, and uninstall workflows.
 
 Power and GPU cards are prerequisite checks. GPU Operator is not included.
-Platform Logging/Loki is reused when present; object storage and credentials
-remain a cluster-specific platform decision.
+The package installs an application-only Logging 6.4 pipeline, a `1x.demo`
+LokiStack, and isolated MinIO object storage with fresh generated credentials.
+This storage is for the Demo only; production object storage, sizing,
+retention, availability, and tenancy remain platform decisions.
 
 ## Install
 
@@ -34,8 +36,10 @@ Prerequisites: cluster-admin-equivalent access, active `oc login`, `oc`, `jq`,
 ```
 
 The plan stops on foreign or incompatible resources. Installation uses
-`coo-observe-lab` and `coo-observe-portal`, waits for reconciliation, runs
-verification, and prints the Portal and Console URLs.
+`coo-observe-lab`, `coo-observe-portal`, and `coo-observe-logging`, waits for
+reconciliation, performs a real authenticated LogQL query, and prints the
+Portal and Console URLs. If the cluster has no default StorageClass, set
+`LOKI_STORAGE_CLASS=<name>` before installation.
 
 ```bash
 scripts/verify.sh --expect-shared
@@ -50,9 +54,9 @@ kubeconfig, reusable OAuth cookie, or Secret payload is included.
 ./uninstall.sh
 ```
 
-The command removes project-owned resources and only the exact shared logging
-delta recorded by this installation. Operators are retained for other cluster
-users.
+The command removes the project-owned Logging/Loki stack, Demo object store,
+other Demo resources, and only the exact foreign logging delta recorded by this
+installation. Operators are retained for other cluster users.
 
 ## Validate the package
 

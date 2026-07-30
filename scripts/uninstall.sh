@@ -7,6 +7,8 @@ source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 REMOVE_NAMESPACES=false
 REMOVE_OWNED_SHARED=false
 REMOVE_LOG_INCLUDE=false
+REMOVE_PROJECT_LOGGING=false
+REMOVE_PROJECT_OPERATORS=false
 CONFIRM=false
 
 usage() {
@@ -19,6 +21,11 @@ Options:
                            owner label. Never deletes foreign shared resources.
   --remove-log-include     Remove the lab Namespace from ClusterLogForwarder
                            only when this installer recorded that exact delta.
+  --remove-project-logging Delete the project-owned LokiStack, forwarder,
+                           Logging UIPlugin, Demo object store, and credentials.
+  --remove-project-operators
+                           Remove only project-owned Logging/Loki subscriptions
+                           and OperatorGroups. Other Operators are preserved.
   --confirm                Required acknowledgement.
 USAGE
 }
@@ -28,6 +35,8 @@ while [[ $# -gt 0 ]]; do
     --remove-namespaces) REMOVE_NAMESPACES=true ;;
     --remove-owned-shared) REMOVE_OWNED_SHARED=true ;;
     --remove-log-include) REMOVE_LOG_INCLUDE=true ;;
+    --remove-project-logging) REMOVE_PROJECT_LOGGING=true ;;
+    --remove-project-operators) REMOVE_PROJECT_OPERATORS=true ;;
     --confirm) CONFIRM=true ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown option: $1" ;;
@@ -69,7 +78,8 @@ remove_recorded_log_include() {
   [[ -n "${input_index}" ]] ||
     die "Recorded application input ${input_name} no longer exists; refusing shared mutation"
   include_index="$(jq -r --arg ns "${include}" --argjson i "${input_index}" \
-    '(.spec.inputs[$i].application.includes // []) | index($ns) // empty' \
+    'first((.spec.inputs[$i].application.includes // []) | to_entries[] |
+      select(.value == $ns or (.value.namespace? == $ns)) | .key) // empty' \
     <<<"${current}")"
   if [[ -n "${include_index}" ]]; then
     patch="$(jq -cn --arg path \
@@ -82,6 +92,51 @@ remove_recorded_log_include() {
     warn "Recorded Logging include is already absent"
   fi
   oc_cmd delete configmap "${state}" -n "${LAB_NS}" --ignore-not-found
+}
+
+delete_owned() {
+  local kind="$1"
+  local name="$2"
+  local namespace="${3:-}"
+  if ! resource_exists "${kind}" "${name}" "${namespace}"; then
+    return 0
+  fi
+  local owner
+  owner="$(resource_owner "${kind}" "${name}" "${namespace}")"
+  [[ "${owner}" == "${OWNER_LABEL_VALUE}" ]] ||
+    die "Refusing to delete foreign ${kind}/${name}${namespace:+ in ${namespace}}"
+  if [[ -n "${namespace}" ]]; then
+    oc_cmd delete "${kind}" "${name}" -n "${namespace}" --ignore-not-found
+  else
+    oc_cmd delete "${kind}" "${name}" --ignore-not-found
+  fi
+}
+
+remove_project_logging() {
+  delete_owned uiplugin logging
+  delete_owned clusterlogforwarder "${PROJECT_LOG_FORWARDER_NAME}" "${LOGGING_NS}"
+  delete_owned lokistack "${PROJECT_LOKISTACK_NAME}" "${LOGGING_NS}"
+  delete_owned clusterrolebinding coo-observe-logging-writer
+  delete_owned clusterrolebinding coo-observe-collect-application
+  delete_owned serviceaccount coo-observe-collector "${LOGGING_NS}"
+  delete_owned secret coo-observe-loki-s3 "${LOGGING_NS}"
+
+  for target in \
+    "job/coo-observe-minio-bucket" \
+    "deployment/coo-observe-minio" \
+    "service/coo-observe-minio" \
+    "persistentvolumeclaim/coo-observe-minio" \
+    "resourcequota/coo-observe-logging-budget" \
+    "secret/coo-observe-minio-root"; do
+    delete_owned "${target%%/*}" "${target#*/}" "${LOG_STORE_NS}"
+  done
+}
+
+remove_project_logging_operators() {
+  delete_owned subscription cluster-logging "${LOGGING_NS}"
+  delete_owned operatorgroup cluster-logging "${LOGGING_NS}"
+  delete_owned subscription loki-operator "${LOKI_OPERATOR_NS}"
+  delete_owned operatorgroup loki-operator "${LOKI_OPERATOR_NS}"
 }
 
 remove_owned_user_workload_monitoring() {
@@ -106,6 +161,9 @@ remove_owned_user_workload_monitoring() {
 
 if [[ "${REMOVE_LOG_INCLUDE}" == true ]]; then
   remove_recorded_log_include
+fi
+if [[ "${REMOVE_PROJECT_LOGGING}" == true ]]; then
+  remove_project_logging
 fi
 
 for file in \
@@ -148,8 +206,12 @@ if [[ "${REMOVE_OWNED_SHARED}" == true ]]; then
   done
 fi
 
+if [[ "${REMOVE_PROJECT_OPERATORS}" == true ]]; then
+  remove_project_logging_operators
+fi
+
 if [[ "${REMOVE_NAMESPACES}" == true ]]; then
-  for ns in "${LAB_NS}" "${PORTAL_NS}" netobserv; do
+  for ns in "${LAB_NS}" "${PORTAL_NS}" "${LOG_STORE_NS}" netobserv; do
     if resource_exists namespace "${ns}" &&
       [[ "$(resource_owner namespace "${ns}")" == "${OWNER_LABEL_VALUE}" ]]; then
       oc_cmd delete namespace "${ns}"

@@ -12,12 +12,13 @@ LOG_DIR="${REPO_ROOT}/run-logs"
 mkdir -p "${LOG_DIR}"
 LOG_FILE="${LOG_DIR}/install-$(date +%Y%m%d-%H%M%S).log"
 
-printf '[coo-observe] Full customer installation: Operators + shared features + Demo data\n'
+printf '[coo-observe] Full customer installation: Operators + Logging/Loki + shared features + Demo data\n'
 printf '[coo-observe] Log: %s\n' "${LOG_FILE}"
 
 set +e
 "${REPO_ROOT}/scripts/install.sh" \
   --install-operators \
+  --install-demo-logging \
   --enable-shared-changes \
   "$@" 2>&1 | tee "${LOG_FILE}"
 result="${PIPESTATUS[0]}"

@@ -12,6 +12,8 @@ UIPlugin、FlowCollector、ClusterLogForwarder 等共享资源。
 |---|---|
 | `manifests/00-*.yaml` | 实验 Namespace、Quota、LimitRange |
 | `manifests/05-core-operators.yaml` | 可选安装 COO、OTel、Tempo Operator；Operator Namespace 仅在不存在时创建 |
+| `manifests/06-09*.yaml` | Loki Operator、隔离 Demo MinIO、LokiStack、Logging Operator |
+| `manifests/11-logging-pipeline.yaml` | 只采集实验 Namespace 的 ClusterLogForwarder 与 Logging UIPlugin |
 | `manifests/10-20*.yaml` | Tempo、OTel、应用、UWM、Tracing RBAC |
 | `manifests/25-28*.yaml` | 可选 NetObserv Operator、FlowCollector、Demo、FlowMetric；Operator Namespace 不会被重写 |
 | `manifests/30-*.yaml` | OAuth Portal、Service、Route、RBAC |
@@ -32,8 +34,7 @@ UIPlugin、FlowCollector、ClusterLogForwarder 等共享资源。
 - User Workload Monitoring；若 `cluster-monitoring-config` 不存在，完整安装会
   创建最小配置并启用；若目标已有该 ConfigMap，脚本只验证而不覆盖；
 - 能访问 Red Hat Operator catalog 和容器镜像；
-- 若演示 Logs，目标平台必须已有 OpenShift Logging、LokiStack 和可工作的
-  application log pipeline；
+- 默认 StorageClass；若没有默认值，安装前设置 `LOKI_STORAGE_CLASS=<name>`；
 - 若演示 UDN，集群必须提供 `UserDefinedNetwork` CRD；
 - 若演示外部 TLS，实验 Pod 必须能进行 DNS 和 HTTPS egress。
 
@@ -45,11 +46,13 @@ UIPlugin、FlowCollector、ClusterLogForwarder 等共享资源。
 | Red Hat build of OpenTelemetry | `opentelemetry-product` | `stable` |
 | Tempo Operator | `tempo-product` | `stable` |
 | Network Observability Operator | `netobserv-operator` | `stable` |
-| OpenShift Logging | `cluster-logging` | `stable-6.5` |
-| Loki Operator | `loki-operator` | `stable-6.5` |
+| OpenShift Logging | `cluster-logging` | `stable-6.4` |
+| Loki Operator | `loki-operator` | `stable-6.4` |
 
-Logging/Loki 的对象存储、Secret、retention、规模和 tenancy 与目标平台相关，因此
-安装脚本不会自动创建或覆盖日志后端。
+完整 Demo 会自动创建隔离 MinIO、随机 Secret 和 `1x.demo` LokiStack，解决
+clean cluster 上没有聚合日志的问题。它只用于短期演示，不是生产日志架构。
+生产环境仍应按容量、可用性、retention、tenancy 和合规要求选择受支持的持久
+对象存储。
 
 ## 3. 安装前确认目标
 
@@ -95,16 +98,18 @@ scripts/install.sh \
 ```bash
 scripts/install.sh \
   --install-operators \
+  --install-demo-logging \
   --enable-shared-changes
 ```
 
-已经安装 COO、OTel、Tempo 和 NetObserv Operator：
+已经安装 COO、OTel、Tempo 和 NetObserv Operator，但还没有本 Demo 的日志栈：
 
 ```bash
-scripts/install.sh --enable-shared-changes
+scripts/install.sh --install-demo-logging --enable-shared-changes
 ```
 
-只安装 namespaced 核心应用、Tempo/OTel 和 Portal，不改变共享 UI、Logging、
+只安装 namespaced 核心应用、Tempo/OTel 和 Portal，需要显式提供已有
+ClusterLogForwarder/LokiStack；此模式不创建 Demo 日志栈，也不改变共享 UI、
 Perses 或 FlowCollector：
 
 ```bash
@@ -115,24 +120,27 @@ scripts/install.sh --skip-network --skip-perses
 
 - `--skip-network`：目标不支持 UDN，或已有 FlowCollector 不能变更；
 - `--skip-perses`：目标不允许启用共享 monitoring UIPlugin；
+- `--install-demo-logging`：安装隔离 Logging 6.4、LokiStack 和 Demo MinIO；
 - 不传 `--enable-shared-changes`：不修改共享 UIPlugin、FlowCollector 或
   ClusterLogForwarder。
 
 ## 5. 安装脚本自动完成的事情
 
 1. 安装或复用 Operator，先等待 CRD 出现，再等待 Established 和必需 Webhook Endpoint；
-2. 创建两个项目 Namespace 和资源限制；在 clean cluster 上用最小、带 owner
+2. 安装或复用 Loki/Logging Operator，创建随机对象存储 Secret、隔离 MinIO、
+   `1x.demo` LokiStack、application-only forwarder 和 Logging UIPlugin；
+3. 创建三个项目 Namespace 和资源限制；在 clean cluster 上用最小、带 owner
    标记的 ConfigMap 启用 User Workload Monitoring；
-3. 从 `app/*.py` 创建应用与 Network Demo ConfigMap；
-4. 创建 Tempo、OTel、UWM、告警和持续发生器；
-5. 可选启用 distributed tracing UIPlugin；
-6. 对现有 ClusterLogForwarder 只追加 `coo-observe-lab`，并先保存完整 YAML；
-7. 可选创建 FlowCollector、Slice、Network Demo 和 FlowMetric；
-8. 可选启用 monitoring UIPlugin，等待 Perses CRD 后再创建 Datasource/Dashboard；
-9. 从 `portal/server.py` 和 `portal/assets/` 创建 Portal ConfigMap；
-10. 生成新的随机 OAuth cookie Secret，不复用旧集群 Secret；
-11. 从 `oc whoami --show-console` 自动注入 `CONSOLE_URL` 和 `APPS_DOMAIN`；
-12. 等待应用和 Portal rollout，并执行最终验证。
+4. 从 `app/*.py` 创建应用与 Network Demo ConfigMap；
+5. 创建 Tempo、OTel、UWM、告警和持续发生器；
+6. 可选启用 distributed tracing UIPlugin；
+7. 若显式复用外部 ClusterLogForwarder，只追加 `coo-observe-lab`，并先保存完整 YAML；
+8. 可选创建 FlowCollector、Slice、Network Demo 和 FlowMetric；
+9. 可选启用 monitoring UIPlugin，等待 Perses CRD 后再创建 Datasource/Dashboard；
+10. 从 `portal/server.py` 和 `portal/assets/` 创建 Portal ConfigMap；
+11. 生成新的随机 OAuth cookie Secret，不复用旧集群 Secret；
+12. 从 `oc whoami --show-console` 自动注入 `CONSOLE_URL` 和 `APPS_DOMAIN`；
+13. 等待 rollout，并通过 Loki gateway 执行真实 authenticated LogQL 验证。
 
 ## 6. 为什么 Perses 被拆成 40、41、42 三个阶段
 
@@ -144,17 +152,21 @@ Dashboard 与核心应用放在同一个 YAML 中，会在全新集群上因为 
 
 ## 7. Logging 的安全处理
 
-ClusterLogForwarder 是共享平台源配置。脚本：
+默认完整安装创建以下本项目对象：
 
-- 先查找 application input；
-- 已包含 `coo-observe-lab` 时不重复添加；
-- 修改前把完整 YAML 保存到 `install-backups/`；
-- 只追加 Namespace，不替换其他 include、pipeline 或 output；
-- 追加成功后在实验 Namespace 记录精确的 ClusterLogForwarder、input 和 include；
-- 一键卸载只在存在该 installer-owned 记录时撤销那一条 include；
-- 找不到指定 ClusterLogForwarder 时只报警并跳过，不创建虚假日志拓扑。
+- `coo-observe-logging`：10 GiB PVC、单副本 Demo MinIO、bucket Job；
+- `openshift-logging/coo-observe-loki`：`1x.demo`、ViaQ、application tenant；
+- `openshift-logging/coo-observe`：只 include `coo-observe-lab`；
+- `UIPlugin/logging`：在 OpenShift Console 暴露 Logs 页面；
+- 两个运行时生成的 Secret：只存在于集群，备份与发布包不保存 payload。
 
-可以用环境变量指定目标：
+默认使用集群的 default StorageClass；可覆盖：
+
+```bash
+export LOKI_STORAGE_CLASS=<storage-class>
+```
+
+如果不用 `--install-demo-logging`，脚本也支持显式复用已有后端：
 
 ```bash
 export CLUSTER_LOG_FORWARDER_NAMESPACE=<logging-namespace>
@@ -167,6 +179,10 @@ export LOKISTACK_NAME=<loki-stack-name>
 ClusterLogForwarder 和唯一的 LokiStack。发现多个候选时不会猜测：
 ClusterLogForwarder 会让共享安装停止，要求用户显式选择；多个 LokiStack
 则要求显式设置，Portal 才会生成对应对象链接。
+
+对外部 ClusterLogForwarder 的处理仍然是：修改前保存完整 YAML、只追加一个
+Namespace、记录精确 delta，卸载时只撤销该 delta。项目自有 forwarder 不需要
+做共享 patch。
 
 ## 8. 验证
 
@@ -190,6 +206,8 @@ scripts/verify.sh --skip-network --skip-perses
 - ServiceMonitor、PrometheusRule；
 - UIPlugin、Perses Datasource/Dashboard；
 - FlowCollector、FlowCollectorSlice、FlowMetric。
+- LokiStack、ClusterLogForwarder、Demo MinIO rollout；
+- authenticated Loki gateway LogQL 至少返回一个 `coo-observe-lab` stream。
 
 随后从 Portal 逐项检查 Logs、Metrics、Alerts、Traces、Correlate、Perses 和
 Network Observability。动态计数不需要与截图完全相同，但 Namespace、实例、
@@ -208,8 +226,8 @@ scripts/backup.sh \
 - 应用、Network Demo、Portal 源 ConfigMap 和二进制资产；
 - Tempo、OTel、Instrumentation、UWM、Perses、NetObserv 源 CR；
 - 项目 RBAC、Service、Route、NetworkPolicy；
-- 项目 UIPlugin、FlowCollector；
-- COO、OTel、Tempo、NetObserv 的 OperatorGroup/Subscription 快照；
+- 项目 UIPlugin、FlowCollector、LokiStack、ClusterLogForwarder 和 Demo MinIO 源配置；
+- COO、OTel、Tempo、NetObserv、Logging、Loki 的 OperatorGroup/Subscription 快照；
 - 完整共享 ClusterLogForwarder 与 LokiStack 的 context-only 源配置；
 - Secret 名称、类型和 owner 清单；
 - 对象索引和 SHA-256。
@@ -248,7 +266,9 @@ scripts/uninstall.sh \
   --remove-namespaces
 ```
 
-根目录 `./uninstall.sh` 会传入 `--remove-log-include`。只有安装器曾记录自己
+根目录 `./uninstall.sh` 会删除 project-owned LokiStack、ClusterLogForwarder、
+Logging UIPlugin、Demo MinIO/凭据和 `coo-observe-logging` Namespace，并传入
+`--remove-log-include`。只有安装器曾记录自己
 追加了 `coo-observe-lab` 时才会撤销那一条；如果 Namespace 在安装前已经存在于
 pipeline，安装器不会创建记录，卸载也不会删除它。`install-backups/` 中的完整
 pre-change YAML 仍用于人工审计，不会被整份盲目恢复。
@@ -257,7 +277,12 @@ pre-change YAML 仍用于人工审计，不会被整份盲目恢复。
 UWM 配置，一键卸载只会在 owner/created-by 标记仍匹配且内容仍是原始
 `enableUserWorkload: true` 时删除它；内容被用户扩展后会保留。
 
-Operator 默认不卸载，因为可能已有其他租户或平台功能在使用。
+Operator 默认不卸载，因为可能已有其他租户或平台功能在使用。只有明确确认无
+其他使用者时，才单独运行：
+
+```bash
+scripts/uninstall.sh --confirm --remove-project-operators
+```
 
 ## 11. 重新安装和升级
 
