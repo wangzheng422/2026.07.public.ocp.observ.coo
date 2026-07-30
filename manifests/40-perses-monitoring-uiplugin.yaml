@@ -1,0 +1,13 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: observability.openshift.io/v1alpha1
+kind: UIPlugin
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  type: Monitoring
+  monitoring:
+    perses:
+      enabled: true

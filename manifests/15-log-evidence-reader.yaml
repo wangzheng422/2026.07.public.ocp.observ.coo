@@ -1,0 +1,26 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: coo-observe-log-reader
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: coo-observe-application-logs
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+subjects:
+- kind: ServiceAccount
+  name: coo-observe-log-reader
+  namespace: coo-observe-lab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-logging-application-view

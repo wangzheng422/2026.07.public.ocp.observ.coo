@@ -1,0 +1,30 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: perses.dev/v1alpha2
+kind: PersesDatasource
+metadata:
+  name: coo-observe-thanos
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  client:
+    tls:
+      enable: true
+      caCert:
+        type: file
+        certPath: /ca/service-ca.crt
+  config:
+    display:
+      name: COO Observe Thanos
+    default: true
+    plugin:
+      kind: PrometheusDatasource
+      spec:
+        proxy:
+          kind: HTTPProxy
+          spec:
+            url: https://thanos-querier.openshift-monitoring.svc.cluster.local:9091
+            # Perses Operator materializes spec.client as this project-local
+            # Perses secret; the proxy must reference it for the CA to apply.
+            secret: coo-observe-thanos-secret

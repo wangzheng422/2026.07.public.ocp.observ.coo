@@ -1,0 +1,112 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+# Apply only after UIPlugin/monitoring has created the Perses CRDs.
+apiVersion: perses.dev/v1alpha2
+kind: PersesDashboard
+metadata:
+  name: coo-observe-overview
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  config:
+    display:
+      name: COO Observe Lab
+    duration: 1h
+    layouts:
+    - kind: Grid
+      spec:
+        display:
+          title: Service level indicators
+          collapse:
+            open: true
+        items:
+        - content: {$ref: '#/spec/panels/availability'}
+          height: 6
+          width: 8
+          x: 0
+          "y": 0
+        - content: {$ref: '#/spec/panels/requestRate'}
+          height: 6
+          width: 8
+          x: 8
+          "y": 0
+        - content: {$ref: '#/spec/panels/errorRate'}
+          height: 6
+          width: 8
+          x: 16
+          "y": 0
+    panels:
+      availability:
+        kind: Panel
+        spec:
+          display:
+            name: Availability SLI
+          plugin:
+            kind: StatChart
+            spec:
+              calculation: last-number
+              format:
+                unit: percent-decimal
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                  query: coo_observe:http_success_ratio_5m{namespace="coo-observe-lab"}
+                  seriesNameFormat: Availability
+      requestRate:
+        kind: Panel
+        spec:
+          display:
+            name: Request rate
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              visual:
+                display: line
+                lineWidth: 1.5
+                areaOpacity: 0.3
+              yAxis:
+                min: 0
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                  query: sum(rate(coo_observe_http_requests_total{namespace="coo-observe-lab",service="coo-observe-api"}[5m]))
+                  seriesNameFormat: Requests/s
+      errorRate:
+        kind: Panel
+        spec:
+          display:
+            name: Error rate by class
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              legend:
+                mode: list
+                position: bottom
+                values: []
+              visual:
+                display: line
+                lineWidth: 1.5
+                areaOpacity: 0.3
+              yAxis:
+                min: 0
+          queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  datasource:
+                    kind: PrometheusDatasource
+                  query: sum by (status_class) (rate(coo_observe_http_requests_total{namespace="coo-observe-lab",service="coo-observe-api"}[5m]))
+                  seriesNameFormat: '{{status_class}}'

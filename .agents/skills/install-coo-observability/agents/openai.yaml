@@ -1,0 +1,5 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+interface:
+  display_name: "Install COO Observability"
+  short_description: "Install and back up this OpenShift observability lab"
+  default_prompt: "Use $install-coo-observability to preflight and install this observability lab on a new OpenShift cluster without overwriting foreign resources."

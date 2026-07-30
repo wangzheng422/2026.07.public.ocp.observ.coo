@@ -1,0 +1,55 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-observe-auto
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coo-observe-auto
+  template:
+    metadata:
+      annotations:
+        instrumentation.opentelemetry.io/inject-python: coo-observe-head-sampling
+      labels:
+        app: coo-observe-auto
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: app
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "-m", "http.server", "8080"]
+        env:
+        - name: OTEL_SERVICE_NAME
+          value: coo-observe-auto
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          tcpSocket:
+            port: http
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 200m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coo-observe-auto
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  selector:
+    app: coo-observe-auto
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http

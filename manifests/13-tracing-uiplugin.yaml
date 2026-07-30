@@ -1,0 +1,13 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+# Cluster-scoped shared Console plugin. Apply only after conflict preflight.
+apiVersion: observability.openshift.io/v1alpha1
+kind: UIPlugin
+metadata:
+  name: distributed-tracing
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  type: DistributedTracing
+  distributedTracing:
+    timeout: 30s

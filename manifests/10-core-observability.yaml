@@ -1,0 +1,332 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: tempo.grafana.com/v1alpha1
+kind: TempoMonolithic
+metadata:
+  name: coo-observe
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  jaegerui:
+    enabled: true
+    route:
+      enabled: true
+  multitenancy:
+    enabled: true
+    mode: openshift
+    authentication:
+    - tenantName: coo-observe-lab
+      tenantId: e19f2f87-a57a-49b6-877e-85c1c7fde224
+  storage:
+    traces:
+      backend: memory
+      size: 512Mi
+---
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: coo-observe
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  mode: deployment
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  config:
+    extensions:
+      bearertokenauth:
+        filename: /var/run/secrets/kubernetes.io/serviceaccount/token
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 384
+      tail_sampling:
+        decision_wait: 10s
+        num_traces: 10000
+        policies:
+        - name: errors
+          type: status_code
+          status_code:
+            status_codes: [ERROR]
+        - name: slow
+          type: latency
+          latency:
+            threshold_ms: 800
+        - name: baseline
+          type: probabilistic
+          probabilistic:
+            sampling_percentage: 10
+      batch: {}
+    exporters:
+      debug:
+        verbosity: normal
+      otlp/tempo:
+        endpoint: tempo-coo-observe-gateway.coo-observe-lab.svc:4317
+        tls:
+          insecure: false
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt
+        auth:
+          authenticator: bearertokenauth
+        headers:
+          X-Scope-OrgID: coo-observe-lab
+    service:
+      extensions: [bearertokenauth]
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, tail_sampling, batch]
+          exporters: [debug, otlp/tempo]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [debug]
+      telemetry:
+        logs:
+          level: info
+---
+apiVersion: opentelemetry.io/v1alpha1
+kind: Instrumentation
+metadata:
+  name: coo-observe-head-sampling
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  exporter:
+    endpoint: http://coo-observe-collector:4318
+  propagators: [tracecontext, baggage]
+  sampler:
+    type: parentbased_traceidratio
+    argument: "1"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-observe-downstream
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coo-observe-downstream
+  template:
+    metadata:
+      labels:
+        app: coo-observe-downstream
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: app
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/app/telemetry_app.py"]
+        env:
+        - name: SERVICE_NAME
+          value: coo-observe-downstream
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://coo-observe-collector:4318
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet: {path: /readyz, port: http}
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 250m, memory: 256Mi}
+        volumeMounts:
+        - name: source
+          mountPath: /opt/app
+          readOnly: true
+      volumes:
+      - name: source
+        configMap:
+          name: coo-observe-app-source
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coo-observe-downstream
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  selector:
+    app: coo-observe-downstream
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-observe-api
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coo-observe-api
+  template:
+    metadata:
+      labels:
+        app: coo-observe-api
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: app
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/app/telemetry_app.py"]
+        env:
+        - name: SERVICE_NAME
+          value: coo-observe-api
+        - name: DOWNSTREAM_URL
+          value: http://coo-observe-downstream:8080
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://coo-observe-collector:4318
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet: {path: /readyz, port: http}
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 250m, memory: 256Mi}
+        volumeMounts:
+        - name: source
+          mountPath: /opt/app
+          readOnly: true
+      volumes:
+      - name: source
+        configMap:
+          name: coo-observe-app-source
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coo-observe-api
+  namespace: coo-observe-lab
+  labels:
+    app: coo-observe-api
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  selector:
+    app: coo-observe-api
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-observe-traffic
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coo-observe-traffic
+  template:
+    metadata:
+      labels:
+        app: coo-observe-traffic
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: generator
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/app/telemetry_app.py"]
+        env:
+        - name: MODE
+          value: generator
+        - name: TARGET_URL
+          value: http://coo-observe-api:8080
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 100m, memory: 128Mi}
+        volumeMounts:
+        - name: source
+          mountPath: /opt/app
+          readOnly: true
+      volumes:
+      - name: source
+        configMap:
+          name: coo-observe-app-source
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: coo-observe-api
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  selector:
+    matchLabels:
+      app: coo-observe-api
+  endpoints:
+  - port: http
+    path: /metrics
+    interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: coo-observe-sli
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  groups:
+  - name: coo-observe.sli
+    rules:
+    - record: coo_observe:http_success_ratio_5m
+      expr: sum(rate(coo_observe_http_requests_total{service="coo-observe-api",status_class!="5xx"}[5m])) / clamp_min(sum(rate(coo_observe_http_requests_total{service="coo-observe-api"}[5m])), 0.000001)
+      labels:
+        service: coo-observe-api
+    - alert: CooObserveIntentionalErrors
+      expr: sum by (namespace, pod, service) (increase(coo_observe_http_requests_total{service="coo-observe-api",status_class="5xx"}[2m])) > 0
+      for: 30s
+      labels:
+        severity: warning
+        lab: coo-observe
+      annotations:
+        summary: Intentional COO observability lab errors are active
+        description: The isolated sample API generated at least one 5xx response in two minutes.

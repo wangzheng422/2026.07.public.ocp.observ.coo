@@ -1,0 +1,72 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+
+# Private environment and requirement inputs
+wzh-assets/
+
+# Local automation and browser scratch state
+.ansible/
+.playwright-cli/
+output/
+
+# Installer runtime output
+run-logs/
+
+# Cluster-derived snapshots
+backups/
+
+# Python bytecode, test caches, and coverage output
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.tox/
+
+# Local Python environments
+.venv/
+venv/
+env/
+.direnv/
+
+# Local environment variables and credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+.kube/
+auth/
+kubeconfig
+kubeconfig.*
+*.kubeconfig
+*.token
+*.credentials
+credentials.*
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Dependency and general scratch output
+node_modules/
+.cache/
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# IDE and operating-system metadata
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/

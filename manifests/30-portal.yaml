@@ -1,0 +1,205 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: coo-observe-portal
+  namespace: coo-observe-portal
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+  annotations:
+    serviceaccounts.openshift.io/oauth-redirectreference.portal: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"coo-observe-portal"}}'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: coo-observe-portal-view
+  namespace: coo-observe-portal
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+subjects:
+- kind: ServiceAccount
+  name: coo-observe-portal
+  namespace: coo-observe-portal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: coo-observe-portal-read-lab
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+subjects:
+- kind: ServiceAccount
+  name: coo-observe-portal
+  namespace: coo-observe-portal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: coo-observe-portal-monitoring-read
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+rules:
+- apiGroups: [monitoring.coreos.com]
+  resources: [servicemonitors, prometheusrules]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: coo-observe-portal-monitoring-read
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+subjects:
+- kind: ServiceAccount
+  name: coo-observe-portal
+  namespace: coo-observe-portal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: coo-observe-portal-monitoring-read
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-observe-portal
+  namespace: coo-observe-portal
+  labels:
+    app: coo-observe-portal
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coo-observe-portal
+  template:
+    metadata:
+      labels:
+        app: coo-observe-portal
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      serviceAccountName: coo-observe-portal
+      containers:
+      - name: portal
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/portal/server.py"]
+        env:
+        - name: CONSOLE_URL
+          value: ""
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 250m, memory: 256Mi}
+        volumeMounts:
+        - name: source
+          mountPath: /opt/portal
+          readOnly: true
+        - name: assets
+          mountPath: /opt/portal-assets
+          readOnly: true
+      - name: oauth-proxy
+        image: registry.redhat.io/openshift4/ose-oauth-proxy@sha256:6bcfa981a7a75c242a16afa6dab36bf6e3b8a1442fa863875919ad551f48eceb
+        args:
+        - --provider=openshift
+        - --https-address=:8443
+        - --http-address=
+        - --email-domain=*
+        - --openshift-service-account=coo-observe-portal
+        - --upstream=http://localhost:8080
+        - --tls-cert=/etc/tls/private/tls.crt
+        - --tls-key=/etc/tls/private/tls.key
+        - --cookie-secret-file=/etc/proxy/secrets/session_secret
+        - --cookie-secure=true
+        - --cookie-name=_coo_observe_session
+        - --pass-access-token=false
+        - --pass-user-headers=true
+        - --skip-auth-regex=^/healthz$
+        - --openshift-sar={"namespace":"coo-observe-portal","resource":"services","verb":"get"}
+        ports:
+        - name: oauth
+          containerPort: 8443
+        readinessProbe:
+          httpGet: {path: /oauth/healthz, port: oauth, scheme: HTTPS}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 100m, memory: 128Mi}
+        volumeMounts:
+        - name: serving-cert
+          mountPath: /etc/tls/private
+          readOnly: true
+        - name: cookie-secret
+          mountPath: /etc/proxy/secrets
+          readOnly: true
+      volumes:
+      - name: source
+        configMap:
+          name: coo-observe-portal-source
+      - name: assets
+        configMap:
+          name: coo-observe-portal-assets
+      - name: serving-cert
+        secret:
+          secretName: coo-observe-portal-tls
+      - name: cookie-secret
+        secret:
+          secretName: coo-observe-portal-cookie
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coo-observe-portal
+  namespace: coo-observe-portal
+  labels:
+    app: coo-observe-portal
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: coo-observe-portal-tls
+spec:
+  selector:
+    app: coo-observe-portal
+  ports:
+  - name: https
+    port: 443
+    targetPort: oauth
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: coo-observe-portal
+  namespace: coo-observe-portal
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  to:
+    kind: Service
+    name: coo-observe-portal
+  port:
+    targetPort: https
+  tls:
+    termination: reencrypt
+    insecureEdgeTerminationPolicy: Redirect

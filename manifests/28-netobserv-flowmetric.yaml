@@ -1,0 +1,36 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: flows.netobserv.io/v1alpha1
+kind: FlowMetric
+metadata:
+  name: coo-network-service-bytes
+  namespace: netobserv
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  metricName: coo_network_service_bytes_total
+  type: Counter
+  valueField: Bytes
+  direction: Egress
+  filters:
+  - field: SrcK8S_Namespace
+    matchType: Equal
+    value: coo-observe-lab
+  labels:
+  - SrcK8S_OwnerName
+  - DstK8S_OwnerName
+  - DstK8S_Namespace
+  remap:
+    SrcK8S_OwnerName: source
+    DstK8S_OwnerName: destination
+    DstK8S_Namespace: destination_namespace
+  charts:
+  - dashboardName: COO Network Lab
+    sectionName: Multi-service traffic
+    title: Service egress by destination
+    type: StackArea
+    unit: Bps
+    queries:
+    - promQL: sum(rate($METRIC[2m])) by (source, destination, destination_namespace)
+      legend: '{{source}} → {{destination}} ({{destination_namespace}})'
+      top: 10

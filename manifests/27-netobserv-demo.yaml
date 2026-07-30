@@ -1,0 +1,247 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: k8s.ovn.org/v1
+kind: UserDefinedNetwork
+metadata:
+  name: coo-observe-secondary
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  topology: Layer2
+  layer2:
+    role: Secondary
+    ipam:
+      mode: Disabled
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-network-backend
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: coo-network-backend}
+  template:
+    metadata:
+      labels:
+        app: coo-network-backend
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: app
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/app/network_demo.py"]
+        env:
+        - {name: ROLE, value: backend}
+        - {name: SERVICE_NAME, value: coo-network-backend}
+        ports: [{name: http, containerPort: 8080}]
+        readinessProbe: {httpGet: {path: /readyz, port: http}}
+        livenessProbe: {httpGet: {path: /healthz, port: http}}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 150m, memory: 128Mi}
+        volumeMounts: [{name: source, mountPath: /opt/app, readOnly: true}]
+      volumes: [{name: source, configMap: {name: coo-network-demo-source}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coo-network-backend
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  selector: {app: coo-network-backend}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-network-frontend
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: coo-network-frontend}
+  template:
+    metadata:
+      labels:
+        app: coo-network-frontend
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: app
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/app/network_demo.py"]
+        env:
+        - {name: ROLE, value: frontend}
+        - {name: SERVICE_NAME, value: coo-network-frontend}
+        - {name: NEXT_URL, value: "http://coo-network-backend:8080"}
+        ports: [{name: http, containerPort: 8080}]
+        readinessProbe: {httpGet: {path: /readyz, port: http}}
+        livenessProbe: {httpGet: {path: /healthz, port: http}}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 150m, memory: 128Mi}
+        volumeMounts: [{name: source, mountPath: /opt/app, readOnly: true}]
+      volumes: [{name: source, configMap: {name: coo-network-demo-source}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coo-network-frontend
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  selector: {app: coo-network-frontend}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-network-denied
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: coo-network-denied}
+  template:
+    metadata:
+      labels:
+        app: coo-network-denied
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: app
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/app/network_demo.py"]
+        env:
+        - {name: ROLE, value: denied}
+        - {name: SERVICE_NAME, value: coo-network-denied}
+        ports: [{name: http, containerPort: 8080}]
+        readinessProbe: {httpGet: {path: /readyz, port: http}}
+        livenessProbe: {httpGet: {path: /healthz, port: http}}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 150m, memory: 128Mi}
+        volumeMounts: [{name: source, mountPath: /opt/app, readOnly: true}]
+      volumes: [{name: source, configMap: {name: coo-network-demo-source}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coo-network-denied
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  selector: {app: coo-network-denied}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coo-network-deny-ingress
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  podSelector:
+    matchLabels: {app: coo-network-denied}
+  policyTypes: [Ingress]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-network-udn-server
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: coo-network-udn-server}
+  template:
+    metadata:
+      annotations:
+        k8s.v1.cni.cncf.io/networks: '[{"name":"coo-observe-secondary","interface":"net1","ips":["192.0.2.10/24"]}]'
+      labels:
+        app: coo-network-udn-server
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: app
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/app/network_demo.py"]
+        env:
+        - {name: ROLE, value: udn-server}
+        - {name: SERVICE_NAME, value: coo-network-udn-server}
+        ports: [{name: http, containerPort: 8080}]
+        readinessProbe: {httpGet: {path: /readyz, port: http}}
+        livenessProbe: {httpGet: {path: /healthz, port: http}}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 150m, memory: 128Mi}
+        volumeMounts: [{name: source, mountPath: /opt/app, readOnly: true}]
+      volumes: [{name: source, configMap: {name: coo-network-demo-source}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coo-network-generator
+  namespace: coo-observe-lab
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: coo-network-generator}
+  template:
+    metadata:
+      annotations:
+        k8s.v1.cni.cncf.io/networks: '[{"name":"coo-observe-secondary","interface":"net1","ips":["192.0.2.20/24"]}]'
+      labels:
+        app: coo-network-generator
+        app.kubernetes.io/part-of: coo-observe-explorer
+        wzh.openshift.io/owner: coo-observe-project
+    spec:
+      containers:
+      - name: generator
+        image: registry.access.redhat.com/ubi9/python-312:latest
+        command: ["python", "/opt/app/network_demo.py"]
+        env:
+        - {name: ROLE, value: generator}
+        - {name: SERVICE_NAME, value: coo-network-generator}
+        - {name: FRONTEND_URL, value: "http://coo-network-frontend:8080"}
+        - {name: DENIED_URL, value: "http://coo-network-denied:8080"}
+        - {name: UDN_URL, value: "http://192.0.2.10:8080"}
+        - {name: EXTERNAL_URL, value: "https://www.redhat.com/"}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 150m, memory: 128Mi}
+        volumeMounts: [{name: source, mountPath: /opt/app, readOnly: true}]
+      volumes: [{name: source, configMap: {name: coo-network-demo-source}}]
