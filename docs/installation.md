@@ -189,7 +189,7 @@ Namespace、记录精确 delta，卸载时只撤销该 delta。项目自有 forw
 完整安装：
 
 ```bash
-scripts/verify.sh --expect-shared
+scripts/verify.sh --expect-shared --expect-logging
 ```
 
 跳过 Network/Perses：

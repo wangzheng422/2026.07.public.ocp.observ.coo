@@ -57,7 +57,7 @@ to a global Skill directory.
 7. Verify:
 
    ```bash
-   scripts/verify.sh --expect-shared
+   scripts/verify.sh --expect-shared --expect-logging
    ```
 
 8. Preserve output, exact versions, Portal Route, validation results, and

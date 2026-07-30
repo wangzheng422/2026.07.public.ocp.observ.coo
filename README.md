@@ -42,7 +42,7 @@ Portal and Console URLs. If the cluster has no default StorageClass, set
 `LOKI_STORAGE_CLASS=<name>` before installation.
 
 ```bash
-scripts/verify.sh --expect-shared
+scripts/verify.sh --expect-shared --expect-logging
 ```
 
 Sign in to the Portal with an existing OpenShift user. No password, token,
