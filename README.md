@@ -11,7 +11,7 @@ traffic, and an OpenShift OAuth Portal with guided Console workflows.
 
 - structured logs, low-cardinality metrics, SLIs, recording rules, and alerts;
 - OTLP traces/logs, tail sampling, OpenTelemetry Collector, and Tempo;
-- Korrel8r correlation and a scoped Perses dashboard;
+- COO Troubleshooting Panel with Korrel8r correlation and a scoped Perses dashboard;
 - Network Observability service chains, topology, DNS, TLS, RTT, packet drops,
   UDN traffic, and FlowMetric;
 - sample applications and generators that keep signals flowing continuously;
@@ -36,7 +36,8 @@ Prerequisites: cluster-admin-equivalent access, active `oc login`, `oc`, `jq`,
 ```
 
 The plan stops on foreign or incompatible resources. Installation uses
-`coo-observe-lab`, `coo-observe-portal`, and `coo-observe-logging`, waits for
+`coo-observe-lab`, `coo-observe-portal`, and `coo-observe-logging`, installs or
+compatibly reuses the COO Troubleshooting Panel, waits for Korrel8r and
 reconciliation, performs a real authenticated LogQL query, and prints the
 Portal and Console URLs. If the cluster has no default StorageClass, set
 `LOKI_STORAGE_CLASS=<name>` before installation.

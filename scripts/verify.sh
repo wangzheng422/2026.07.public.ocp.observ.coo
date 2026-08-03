@@ -55,6 +55,26 @@ oc_cmd get servicemonitor coo-observe-api -n "${LAB_NS}"
 oc_cmd get prometheusrule coo-observe-sli -n "${LAB_NS}"
 
 if [[ "${EXPECT_SHARED}" == true ]]; then
+  plugin_type="$(oc_cmd get uiplugin troubleshooting-panel -o jsonpath='{.spec.type}')"
+  [[ "${plugin_type}" == "TroubleshootingPanel" ]] ||
+    die "UIPlugin/troubleshooting-panel is absent or incompatible"
+  oc_cmd wait --for=condition=Available uiplugin/troubleshooting-panel \
+    --timeout=300s
+  oc_cmd rollout status deployment/korrel8r \
+    -n openshift-cluster-observability-operator --timeout=300s
+  oc_cmd rollout status deployment/troubleshooting-panel \
+    -n openshift-cluster-observability-operator --timeout=300s
+  wait_for_service_endpoints openshift-cluster-observability-operator \
+    korrel8r 300s
+  wait_for_service_endpoints openshift-cluster-observability-operator \
+    troubleshooting-panel 300s
+  wait_for_resource consoleplugin troubleshooting-panel-console-plugin "" 300s
+  oc_cmd get serviceaccount troubleshooting-panel-sa \
+    -n openshift-cluster-observability-operator
+  enabled_plugins="$(oc_cmd get console.operator.openshift.io cluster \
+    -o jsonpath='{.spec.plugins[*]}')"
+  grep -qw troubleshooting-panel-console-plugin <<<"${enabled_plugins}" ||
+    die "Troubleshooting ConsolePlugin is not enabled in the OpenShift Console"
   oc_cmd get uiplugin distributed-tracing
 fi
 if [[ "${EXPECT_LOGGING}" == true ]]; then

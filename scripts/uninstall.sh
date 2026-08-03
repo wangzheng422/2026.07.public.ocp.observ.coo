@@ -192,6 +192,7 @@ oc_cmd delete secret coo-observe-portal-cookie \
 if [[ "${REMOVE_OWNED_SHARED}" == true ]]; then
   remove_owned_user_workload_monitoring
   for resource in \
+    uiplugin/troubleshooting-panel \
     uiplugin/distributed-tracing \
     uiplugin/monitoring \
     flowcollector/cluster; do

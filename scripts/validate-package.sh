@@ -22,6 +22,7 @@ required=(
   portal/server.py
   manifests/00-namespaces.yaml
   manifests/10-core-observability.yaml
+  manifests/14-troubleshooting-uiplugin.yaml
   manifests/27-netobserv-demo.yaml
   manifests/30-portal.yaml
   scripts/install.sh

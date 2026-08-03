@@ -1,0 +1,15 @@
+# AI-Author: Codex (OpenAI model not exposed by runtime)
+apiVersion: observability.openshift.io/v1alpha1
+kind: UIPlugin
+metadata:
+  name: troubleshooting-panel
+  labels:
+    app.kubernetes.io/part-of: coo-observe-explorer
+    wzh.openshift.io/owner: coo-observe-project
+  annotations:
+    wzh.openshift.io/ai-author: Codex (OpenAI model not exposed by runtime)
+spec:
+  type: TroubleshootingPanel
+  troubleshootingPanel:
+    timeout: 30s
+    enableAgentNavigation: false

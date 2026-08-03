@@ -163,6 +163,12 @@ if [[ -z "${uwm_pods}" ]]; then
 fi
 
 if [[ "${ENABLE_SHARED}" == true ]]; then
+  if resource_exists uiplugin troubleshooting-panel; then
+    plugin_type="$(oc_cmd get uiplugin troubleshooting-panel -o jsonpath='{.spec.type}')"
+    [[ "${plugin_type}" == "TroubleshootingPanel" ]] ||
+      die "Foreign UIPlugin/troubleshooting-panel has incompatible type ${plugin_type}"
+  fi
+
   if resource_exists uiplugin distributed-tracing; then
     plugin_type="$(oc_cmd get uiplugin distributed-tracing -o jsonpath='{.spec.type}')"
     [[ "${plugin_type}" == "DistributedTracing" ]] ||

@@ -75,6 +75,11 @@ to a global Skill directory.
 - Derive `CONSOLE_URL` and `APPS_DOMAIN` from `oc whoami --show-console`.
 - Apply Perses Dashboard/Datasource only after `UIPlugin/monitoring` creates the
   Perses CRDs.
+- A full shared installation must ensure a compatible
+  `UIPlugin/troubleshooting-panel`, then wait for the COO-generated
+  Troubleshooting ConsolePlugin, UI deployment, and Korrel8r service. Reuse a
+  compatible foreign source without overwriting it; never patch generated
+  children.
 - Prefer the project-owned application-only ClusterLogForwarder and LokiStack
   installed by `--install-demo-logging`. Modify a foreign ClusterLogForwarder
   only through the additive, idempotent Namespace include in
@@ -106,7 +111,7 @@ For complete customer Demo removal, preview the scope in
 
 The wrapper removes the project-owned LokiStack, application-only forwarder,
 Logging UIPlugin, Demo object store, project Namespaces, and project-owned
-shared resources. It removes a foreign Logging include only when the installer
+shared resources including Troubleshooting Panel. It removes a foreign Logging include only when the installer
 recorded that exact delta. Logging/Loki and all other Operators are retained
 unless the user explicitly runs
 `scripts/uninstall.sh --confirm --remove-project-operators`. Foreign resources

@@ -128,6 +128,7 @@ PORTAL_RESOURCES=(
 CLUSTER_RESOURCES=(
   clusterrole/coo-observe-tempo-writer
   clusterrolebinding/coo-observe-tempo-writer
+  uiplugin/troubleshooting-panel
   uiplugin/distributed-tracing
   uiplugin/monitoring
   flowcollector/cluster

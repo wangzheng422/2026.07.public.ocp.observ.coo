@@ -187,6 +187,28 @@ wait_for_clusterrole() {
   done
 }
 
+wait_for_resource() {
+  local kind="$1"
+  local name="$2"
+  local namespace="${3:-}"
+  local timeout="${4:-600s}"
+  local timeout_seconds poll_interval deadline
+  case "${timeout}" in
+    *s) timeout_seconds="${timeout%s}" ;;
+    *m) timeout_seconds="$(( ${timeout%m} * 60 ))" ;;
+    *) timeout_seconds="${timeout}" ;;
+  esac
+  poll_interval="${CRD_POLL_INTERVAL_SECONDS:-5}"
+  deadline="$((SECONDS + timeout_seconds))"
+  log "Waiting for ${kind}/${name}${namespace:+ in ${namespace}}"
+  while ! resource_exists "${kind}" "${name}" "${namespace}"; do
+    if (( SECONDS >= deadline )); then
+      die "Timed out waiting for ${kind}/${name}${namespace:+ in ${namespace}}"
+    fi
+    sleep "${poll_interval}"
+  done
+}
+
 apply_manifest() {
   local file="$1"
   log "Applying ${file#${REPO_ROOT}/}"

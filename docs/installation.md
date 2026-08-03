@@ -17,6 +17,7 @@ UIPlugin、FlowCollector、ClusterLogForwarder 等共享资源。
 | `manifests/10-20*.yaml` | Tempo、OTel、应用、UWM、Tracing RBAC |
 | `manifests/25-28*.yaml` | 可选 NetObserv Operator、FlowCollector、Demo、FlowMetric；Operator Namespace 不会被重写 |
 | `manifests/30-*.yaml` | OAuth Portal、Service、Route、RBAC |
+| `manifests/14-troubleshooting-uiplugin.yaml` | COO Troubleshooting Panel 与 Korrel8r 的源 CR |
 | `manifests/40-42*.yaml` | monitoring UIPlugin、Perses Datasource、Dashboard |
 | `app/` | 应用与 Network Demo 的 ConfigMap 源文件 |
 | `portal/` | Portal 源码和截图资产 |
@@ -133,7 +134,7 @@ scripts/install.sh --skip-network --skip-perses
    标记的 ConfigMap 启用 User Workload Monitoring；
 4. 从 `app/*.py` 创建应用与 Network Demo ConfigMap；
 5. 创建 Tempo、OTel、UWM、告警和持续发生器；
-6. 可选启用 distributed tracing UIPlugin；
+6. 启用或兼容复用 Troubleshooting Panel 与 distributed tracing UIPlugin，并等待 Korrel8r；
 7. 若显式复用外部 ClusterLogForwarder，只追加 `coo-observe-lab`，并先保存完整 YAML；
 8. 可选创建 FlowCollector、Slice、Network Demo 和 FlowMetric；
 9. 可选启用 monitoring UIPlugin，等待 Perses CRD 后再创建 Datasource/Dashboard；

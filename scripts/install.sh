@@ -62,7 +62,7 @@ if [[ "${PLAN_ONLY}" == true ]]; then
 2. Complete aggregate Logging stack: ${INSTALL_DEMO_LOGGING}
 3. Namespaces, quotas, generated source ConfigMaps
 4. Tempo/OTel RBAC, core workloads, UWM metrics and alerts
-5. Shared tracing/logging changes: ${ENABLE_SHARED}
+5. Shared troubleshooting/tracing/logging changes: ${ENABLE_SHARED}
 6. Network Observability: $([[ "${SKIP_NETWORK}" == true ]] && echo skipped || echo requested)
 7. Perses: $([[ "${SKIP_PERSES}" == true ]] && echo skipped || echo requested)
 8. OAuth Portal with fresh cookie Secret and dynamic Console/apps domain
@@ -171,6 +171,8 @@ if [[ "${INSTALL_OPERATORS}" == true ]]; then
   ensure_namespace_exists openshift-opentelemetry-operator
   ensure_namespace_exists openshift-tempo-operator
   apply_manifest "${REPO_ROOT}/manifests/05-core-operators.yaml"
+  wait_for_subscription openshift-cluster-observability-operator \
+    cluster-observability-operator 900s
   wait_for_crd uiplugins.observability.openshift.io 900s
   wait_for_crd opentelemetrycollectors.opentelemetry.io 900s
   wait_for_crd instrumentations.opentelemetry.io 900s
@@ -310,6 +312,19 @@ patch_log_forwarder() {
 }
 
 if [[ "${ENABLE_SHARED}" == true ]]; then
+  apply_shared_uiplugin troubleshooting-panel \
+    "${REPO_ROOT}/manifests/14-troubleshooting-uiplugin.yaml"
+  oc_cmd wait --for=condition=Available uiplugin/troubleshooting-panel \
+    --timeout=600s
+  oc_cmd rollout status deployment/korrel8r \
+    -n openshift-cluster-observability-operator --timeout=600s
+  oc_cmd rollout status deployment/troubleshooting-panel \
+    -n openshift-cluster-observability-operator --timeout=600s
+  wait_for_service_endpoints openshift-cluster-observability-operator \
+    korrel8r 600s
+  wait_for_service_endpoints openshift-cluster-observability-operator \
+    troubleshooting-panel 600s
+  wait_for_resource consoleplugin troubleshooting-panel-console-plugin "" 600s
   apply_shared_uiplugin distributed-tracing \
     "${REPO_ROOT}/manifests/13-tracing-uiplugin.yaml"
   patch_log_forwarder
@@ -393,13 +408,20 @@ label_generated secret coo-observe-portal-cookie "${PORTAL_NS}"
 apply_manifest "${REPO_ROOT}/manifests/30-portal.yaml"
 cluster_console="$(console_url)"
 apps_domain="${cluster_console#https://console-openshift-console.}"
+troubleshooting_panel_ready=false
+if [[ "${ENABLE_SHARED}" == true ]] &&
+  resource_exists uiplugin troubleshooting-panel &&
+  resource_exists consoleplugin troubleshooting-panel-console-plugin; then
+  troubleshooting_panel_ready=true
+fi
 oc_cmd set env deployment/coo-observe-portal -n "${PORTAL_NS}" \
   "CONSOLE_URL=${cluster_console}" \
   "APPS_DOMAIN=${apps_domain}" \
   "CLUSTER_LOG_FORWARDER_NAMESPACE=${CLUSTER_LOG_FORWARDER_NAMESPACE}" \
   "CLUSTER_LOG_FORWARDER_NAME=${CLUSTER_LOG_FORWARDER_NAME}" \
   "LOKISTACK_NAMESPACE=${LOKISTACK_NAMESPACE}" \
-  "LOKISTACK_NAME=${LOKISTACK_NAME}"
+  "LOKISTACK_NAME=${LOKISTACK_NAME}" \
+  "TROUBLESHOOTING_PANEL_READY=${troubleshooting_panel_ready}"
 
 verify_args=()
 [[ "${ENABLE_SHARED}" == true ]] && verify_args+=(--expect-shared)

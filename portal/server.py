@@ -17,6 +17,9 @@ CLUSTER_LOG_FORWARDER_NAMESPACE = os.getenv(
 CLUSTER_LOG_FORWARDER_NAME = os.getenv("CLUSTER_LOG_FORWARDER_NAME", "").strip()
 LOKISTACK_NAMESPACE = os.getenv("LOKISTACK_NAMESPACE", "").strip()
 LOKISTACK_NAME = os.getenv("LOKISTACK_NAME", "").strip()
+TROUBLESHOOTING_PANEL_READY = (
+    os.getenv("TROUBLESHOOTING_PANEL_READY", "false").strip().lower() == "true"
+)
 LOGGING_READY = all(
     (
         CLUSTER_LOG_FORWARDER_NAMESPACE,
@@ -128,10 +131,13 @@ SCENARIOS = [
         "links": [["Open OCP Observe Traces", "/observe/traces?start=30m&namespace=coo-observe-lab&name=coo-observe&tenant=coo-observe-lab&limit=500"], ["Open Jaeger UI", route_url("tempo-coo-observe-jaegerui", "coo-observe-lab")], ["View Collector", "/k8s/ns/coo-observe-lab/opentelemetry.io~v1beta1~OpenTelemetryCollector/coo-observe"]],
     },
     {
-        "id": "correlate", "title": "4. Correlate · Korrel8r", "status": "ready", "tone": "green",
-        "summary": "The lab reuses the existing Troubleshooting Panel without modifying its CR. The Console plugin is launched from an active alert instance, not from a Deployment page. From the isolated sample Pod, Korrel8r can relate alerts, logs, metrics, events, and Kubernetes owners; live result counts vary with the selected time range.",
-        "objects": [
-            object_link("UIPlugin/troubleshooting-panel (reused, not modified)", "observability.openshift.io/v1alpha1", "UIPlugin", "troubleshooting-panel"),
+        "id": "correlate", "title": "4. Correlate · Korrel8r",
+        "status": "ready" if TROUBLESHOOTING_PANEL_READY else "prerequisite missing",
+        "tone": "green" if TROUBLESHOOTING_PANEL_READY else "orange",
+        "summary": "The installer ensures a compatible COO Troubleshooting Panel source and waits for its Console plugin and Korrel8r backend. The Console plugin is launched from an active alert instance, not from a Deployment page. From the isolated sample Pod, Korrel8r can relate alerts, logs, metrics, events, and Kubernetes owners; live result counts vary with the selected time range." if TROUBLESHOOTING_PANEL_READY else "Troubleshooting Panel was not enabled by this installation. Re-run the full installer with shared changes enabled before using this scenario.",
+        "objects": ([
+            object_link("UIPlugin/troubleshooting-panel (installed or compatibly reused)", "observability.openshift.io/v1alpha1", "UIPlugin", "troubleshooting-panel"),
+        ] if TROUBLESHOOTING_PANEL_READY else []) + [
             object_link("Deployment/coo-observe-api", "apps/v1", "Deployment", "coo-observe-api", "coo-observe-lab"),
             object_link("ServiceMonitor/coo-observe-api", "monitoring.coreos.com/v1", "ServiceMonitor", "coo-observe-api", "coo-observe-lab"),
             object_link("PrometheusRule/coo-observe-sli", "monitoring.coreos.com/v1", "PrometheusRule", "coo-observe-sli", "coo-observe-lab"),
