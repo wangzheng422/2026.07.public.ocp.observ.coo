@@ -52,11 +52,13 @@ unwanted="$(find "${PACKAGE_ROOT}" \
   -print)"
 [[ -z "${unwanted}" ]] || die "Generated/OS metadata present: ${unwanted}"
 
-unreadable="$(find "${PACKAGE_ROOT}" \
+unreadable="$(while IFS= read -r -d '' file; do
+  [[ -r "${file}" ]] || printf '%s\n' "${file}"
+done < <(find "${PACKAGE_ROOT}" \
   -path "${PACKAGE_ROOT}/.git" -prune -o \
-  -type f ! -perm -004 -print)"
+  -type f -print0))"
 [[ -z "${unreadable}" ]] ||
-  die "Files would be unreadable after a root-owned extraction: ${unreadable}"
+  die "Files are unreadable by the current installer user: ${unreadable}"
 for executable in \
   "${PACKAGE_ROOT}/install.sh" \
   "${PACKAGE_ROOT}/uninstall.sh" \
