@@ -9,9 +9,9 @@
 | Project Namespace | `coo-observe-lab`, `coo-observe-portal`, `coo-observe-logging` | Create only when absent; reconcile only with project owner label |
 | Project namespaced source | Apps, Services, OTel/Tempo CRs, Perses CRs, Network Demo | Apply declarative manifests |
 | Generated file ConfigMaps | App, Network Demo, Portal source/assets | Recreate from repository bytes and label |
-| Generated Secret | Portal OAuth cookie, MinIO root, Loki object-store access | Generate fresh; never export payload |
+| Generated Secret | Separate English/Chinese Portal OAuth cookies, MinIO root, Loki object-store access | Generate fresh; never export payload |
 | Project Logging source | `LokiStack/coo-observe-loki`, `ClusterLogForwarder/coo-observe`, `UIPlugin/logging`, MinIO Demo object store | Install only after conflict checks; collect only `coo-observe-lab`; remove by owner label |
-| Project Logging Operators | Logging 6.4 and Loki 6.4 Subscriptions/OperatorGroups | Install when requested; preserve by default during uninstall |
+| Project Logging Operators | Matching latest-common Logging and Loki `stable-X.Y` Subscriptions/OperatorGroups | Discover from Red Hat catalog; reject downgrade, mismatch, or an unsupported jump; preserve foreign sources and retain Operators by default during uninstall |
 | Project cluster RBAC | `coo-observe-tempo-writer` | Apply only when absent or project-owned |
 | Shared UIPlugin | `troubleshooting-panel`, `distributed-tracing`, `monitoring` | Reuse compatible foreign source; create/reconcile only project-owned source; verify Operator-generated children |
 | Shared FlowCollector | `cluster` | Fail on foreign ownership; never overwrite |
@@ -27,13 +27,13 @@
 2. Optional project Logging stack: Loki Operator, Demo object store, generated
    credentials, LokiStack, Logging Operator, application-only forwarder, and
    Logging UIPlugin.
-3. Project Namespaces, quotas, source ConfigMaps, and fresh cookie Secret.
+3. Project Namespaces, quotas, source ConfigMaps, and fresh per-locale cookie Secrets.
 4. Tempo/OTel source CRs, application workloads, UWM metrics and alerts.
 5. Shared Troubleshooting Panel/Korrel8r and tracing UIPlugins, plus an optional
    additive include for a supplied foreign Logging pipeline.
 6. Optional NetObserv FlowCollector, Slice, demo workloads, and FlowMetric.
 7. Optional monitoring UIPlugin; wait for Perses CRDs; apply Datasource and Dashboard.
-8. OAuth Portal; inject target Console/apps domain; verify all rollouts and a
+8. English and Chinese OAuth Portals; inject target Console/apps domain; verify both localized rollouts and a
    real authenticated LogQL query.
 
 ## Target-specific prerequisites

@@ -8,8 +8,17 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   exec "${REPO_ROOT}/scripts/install.sh" --help
 fi
 
-LOG_DIR="${REPO_ROOT}/run-logs"
-mkdir -p "${LOG_DIR}"
+LOG_DIR="${COO_LOG_DIR:-${REPO_ROOT}/run-logs}"
+if ! mkdir -p "${LOG_DIR}" 2>/dev/null || [[ ! -w "${LOG_DIR}" ]]; then
+  [[ -z "${COO_LOG_DIR:-}" ]] || {
+    printf '[coo-observe] ERROR: COO_LOG_DIR is not writable: %s\n' \
+      "${COO_LOG_DIR}" >&2
+    exit 1
+  }
+  LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/coo-observe-run-logs.$(id -u).XXXXXX")"
+  printf '[coo-observe] Package directory is read-only; using temporary log directory: %s\n' \
+    "${LOG_DIR}"
+fi
 LOG_FILE="${LOG_DIR}/install-$(date +%Y%m%d-%H%M%S).log"
 
 printf '[coo-observe] Full customer installation: Operators + Logging/Loki + shared features + Demo data\n'

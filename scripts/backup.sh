@@ -123,6 +123,9 @@ PORTAL_RESOURCES=(
   deployment/coo-observe-portal
   service/coo-observe-portal
   route/coo-observe-portal
+  deployment/coo-observe-portal-zh
+  service/coo-observe-portal-zh
+  route/coo-observe-portal-zh
 )
 
 CLUSTER_RESOURCES=(

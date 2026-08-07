@@ -174,9 +174,26 @@ for file in \
   manifests/20-observability-extensions.yaml \
   manifests/15-log-evidence-reader.yaml \
   manifests/10-core-observability.yaml \
-  manifests/12-tracing-ui.yaml \
-  manifests/30-portal.yaml; do
+  manifests/12-tracing-ui.yaml; do
   oc_cmd delete -f "${REPO_ROOT}/${file}" --ignore-not-found
+done
+
+for target in \
+  route/coo-observe-portal-zh \
+  route/coo-observe-portal \
+  service/coo-observe-portal-zh \
+  service/coo-observe-portal \
+  deployment/coo-observe-portal-zh \
+  deployment/coo-observe-portal \
+  rolebinding/coo-observe-portal-view \
+  serviceaccount/coo-observe-portal; do
+  delete_owned "${target%%/*}" "${target#*/}" "${PORTAL_NS}"
+done
+for target in \
+  rolebinding/coo-observe-portal-read-lab \
+  rolebinding/coo-observe-portal-monitoring-read \
+  role/coo-observe-portal-monitoring-read; do
+  delete_owned "${target%%/*}" "${target#*/}" "${LAB_NS}"
 done
 
 oc_cmd delete configmap coo-observe-app-source coo-network-demo-source \
@@ -184,10 +201,10 @@ oc_cmd delete configmap coo-observe-app-source coo-network-demo-source \
   -n "${LAB_NS}" --ignore-not-found
 oc_cmd delete flowcollectorslice coo-observe-lab \
   -n "${LAB_NS}" --ignore-not-found
-oc_cmd delete configmap coo-observe-portal-source coo-observe-portal-assets \
-  -n "${PORTAL_NS}" --ignore-not-found
-oc_cmd delete secret coo-observe-portal-cookie \
-  -n "${PORTAL_NS}" --ignore-not-found
+delete_owned configmap coo-observe-portal-source "${PORTAL_NS}"
+delete_owned configmap coo-observe-portal-assets "${PORTAL_NS}"
+delete_owned secret coo-observe-portal-cookie "${PORTAL_NS}"
+delete_owned secret coo-observe-portal-zh-cookie "${PORTAL_NS}"
 
 if [[ "${REMOVE_OWNED_SHARED}" == true ]]; then
   remove_owned_user_workload_monitoring
