@@ -20,7 +20,9 @@ required=(
   app/telemetry_app.py
   app/network_demo.py
   portal/server.py
+  portal/localization.py
   manifests/00-namespaces.yaml
+  manifests/07-demo-object-store-quota.yaml
   manifests/10-core-observability.yaml
   manifests/14-troubleshooting-uiplugin.yaml
   manifests/27-netobserv-demo.yaml
@@ -45,13 +47,29 @@ for forbidden in \
 done
 
 unwanted="$(find "${PACKAGE_ROOT}" \
+  -path "${PACKAGE_ROOT}/.git" -prune -o \
   \( -name __pycache__ -o -name '*.pyc' -o -name .DS_Store -o -name '._*' \) \
   -print)"
 [[ -z "${unwanted}" ]] || die "Generated/OS metadata present: ${unwanted}"
 
+unreadable="$(find "${PACKAGE_ROOT}" \
+  -path "${PACKAGE_ROOT}/.git" -prune -o \
+  -type f ! -perm -004 -print)"
+[[ -z "${unreadable}" ]] ||
+  die "Files would be unreadable after a root-owned extraction: ${unreadable}"
+for executable in \
+  "${PACKAGE_ROOT}/install.sh" \
+  "${PACKAGE_ROOT}/uninstall.sh" \
+  "${PACKAGE_ROOT}"/scripts/*.sh; do
+  [[ -x "${executable}" ]] ||
+    die "Required executable bit is missing: ${executable#"${PACKAGE_ROOT}/"}"
+done
+
 while IFS= read -r -d '' script; do
   bash -n "${script}"
-done < <(find "${PACKAGE_ROOT}" -type f -name '*.sh' -print0)
+done < <(find "${PACKAGE_ROOT}" \
+  -path "${PACKAGE_ROOT}/.git" -prune -o \
+  -type f -name '*.sh' -print0)
 
 python - "${PACKAGE_ROOT}" <<'PY'
 # AI-Author: Codex (OpenAI model not exposed by runtime)
@@ -61,7 +79,8 @@ import sys
 
 root = Path(sys.argv[1])
 for path in [root / "app/telemetry_app.py", root / "app/network_demo.py",
-             root / "portal/server.py", root / "scripts/sanitize-k8s-json.py"]:
+             root / "portal/server.py", root / "portal/localization.py",
+             root / "scripts/sanitize-k8s-json.py"]:
     compile(path.read_text(encoding="utf-8"), str(path), "exec")
 
 for source in [root / "README.md", root / "docs/installation.md",
@@ -87,7 +106,7 @@ credential_patterns = [
 ]
 excluded = {root / "scripts/validate-package.sh"}
 for path in root.rglob("*"):
-    if not path.is_file() or path in excluded:
+    if ".git" in path.relative_to(root).parts or not path.is_file() or path in excluded:
         continue
     try:
         text = path.read_text(encoding="utf-8")

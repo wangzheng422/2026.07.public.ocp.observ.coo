@@ -19,7 +19,8 @@ Safe default installs namespaced application, telemetry sources, and Portal.
 
 Options:
   --install-operators       Install COO, OTel, Tempo, and NetObserv Operators.
-  --install-demo-logging    Install isolated Logging 6.4, LokiStack, and Demo
+  --install-demo-logging    Install the latest common Logging/Loki channel,
+                            isolated LokiStack, and Demo
                             S3-compatible storage with generated credentials.
   --enable-shared-changes   Enable tracing/Perses UIPlugins, FlowCollector, and
                             additive ClusterLogForwarder namespace inclusion.
@@ -72,13 +73,21 @@ PLAN
 fi
 
 install_demo_logging() {
+  select_logging_channel
   ensure_operator_namespace "${LOKI_OPERATOR_NS}"
-  apply_manifest "${REPO_ROOT}/manifests/06-loki-operator.yaml"
+  ensure_operator_namespace "${LOGGING_NS}"
+  apply_logging_operator_manifest "${REPO_ROOT}/manifests/06-loki-operator.yaml" \
+    loki-operator "${LOKI_OPERATOR_NS}"
+  apply_logging_operator_manifest "${REPO_ROOT}/manifests/09-logging-operator.yaml" \
+    cluster-logging "${LOGGING_NS}"
   wait_for_subscription "${LOKI_OPERATOR_NS}" loki-operator 900s
+  wait_for_subscription "${LOGGING_NS}" cluster-logging 900s
   wait_for_crd lokistacks.loki.grafana.com 900s
 
   ensure_namespace_exists "${LOG_STORE_NS}"
-  ensure_operator_namespace "${LOGGING_NS}"
+  apply_manifest "${REPO_ROOT}/manifests/07-demo-object-store-quota.yaml"
+  wait_for_resourcequota_status "${LOG_STORE_NS}" \
+    coo-observe-logging-budget 120
 
   if ! resource_exists secret coo-observe-minio-root "${LOG_STORE_NS}"; then
     log "Generating Demo object-store credentials"
@@ -145,8 +154,6 @@ install_demo_logging() {
   wait_for_ready_condition lokistack "${PROJECT_LOKISTACK_NAME}" \
     "${LOGGING_NS}" 900s
 
-  apply_manifest "${REPO_ROOT}/manifests/09-logging-operator.yaml"
-  wait_for_subscription "${LOGGING_NS}" cluster-logging 900s
   wait_for_crd clusterlogforwarders.observability.openshift.io 900s
   wait_for_clusterrole logging-collector-logs-writer 600s
   wait_for_clusterrole collect-application-logs 600s
@@ -383,17 +390,30 @@ if [[ "${SKIP_PERSES}" == false ]]; then
   fi
 fi
 
-log "Creating Portal source and asset ConfigMaps"
-oc_cmd create configmap coo-observe-portal-source -n "${PORTAL_NS}" \
+[[ "${PORTAL_NS}" == "coo-observe-portal" ]] ||
+  die "PORTAL_NS override is unsupported because Portal manifests use coo-observe-portal"
+for target in \
+  configmap/coo-observe-portal-source \
+  configmap/coo-observe-portal-assets \
+  secret/coo-observe-portal-cookie \
+  secret/coo-observe-portal-zh-cookie \
+  deployment/coo-observe-portal \
+  deployment/coo-observe-portal-zh \
+  service/coo-observe-portal \
+  service/coo-observe-portal-zh \
+  route/coo-observe-portal \
+  route/coo-observe-portal-zh; do
+  assert_owned_or_absent "${target%%/*}" "${target#*/}" "${PORTAL_NS}"
+done
+
+log "Creating English and Chinese Portal source and asset ConfigMaps"
+replace_generated_configmap coo-observe-portal-source "${PORTAL_NS}" \
   --from-file=server.py="${REPO_ROOT}/portal/server.py" \
-  --dry-run=client -o yaml |
-  oc_cmd apply --server-side --field-manager=coo-observe-installer -f -
+  --from-file=localization.py="${REPO_ROOT}/portal/localization.py"
 label_generated configmap coo-observe-portal-source "${PORTAL_NS}"
 
-oc_cmd create configmap coo-observe-portal-assets -n "${PORTAL_NS}" \
-  --from-file="${REPO_ROOT}/portal/assets" \
-  --dry-run=client -o yaml |
-  oc_cmd apply --server-side --field-manager=coo-observe-installer -f -
+replace_generated_configmap coo-observe-portal-assets "${PORTAL_NS}" \
+  --from-file="${REPO_ROOT}/portal/assets"
 label_generated configmap coo-observe-portal-assets "${PORTAL_NS}"
 
 if ! resource_exists secret coo-observe-portal-cookie "${PORTAL_NS}"; then
@@ -404,6 +424,15 @@ if ! resource_exists secret coo-observe-portal-cookie "${PORTAL_NS}"; then
     --dry-run=client -o yaml | oc_cmd apply -f -
 fi
 label_generated secret coo-observe-portal-cookie "${PORTAL_NS}"
+
+if ! resource_exists secret coo-observe-portal-zh-cookie "${PORTAL_NS}"; then
+  log "Generating a fresh Chinese Portal OAuth cookie Secret"
+  zh_cookie_secret="$(openssl rand -hex 16)"
+  oc_cmd create secret generic coo-observe-portal-zh-cookie -n "${PORTAL_NS}" \
+    --from-literal=session_secret="${zh_cookie_secret}" \
+    --dry-run=client -o yaml | oc_cmd apply -f -
+fi
+label_generated secret coo-observe-portal-zh-cookie "${PORTAL_NS}"
 
 apply_manifest "${REPO_ROOT}/manifests/30-portal.yaml"
 cluster_console="$(console_url)"
@@ -421,7 +450,20 @@ oc_cmd set env deployment/coo-observe-portal -n "${PORTAL_NS}" \
   "CLUSTER_LOG_FORWARDER_NAME=${CLUSTER_LOG_FORWARDER_NAME}" \
   "LOKISTACK_NAMESPACE=${LOKISTACK_NAMESPACE}" \
   "LOKISTACK_NAME=${LOKISTACK_NAME}" \
-  "TROUBLESHOOTING_PANEL_READY=${troubleshooting_panel_ready}"
+  "TROUBLESHOOTING_PANEL_READY=${troubleshooting_panel_ready}" \
+  "PORTAL_LOCALE=en"
+oc_cmd set env deployment/coo-observe-portal-zh -n "${PORTAL_NS}" \
+  "CONSOLE_URL=${cluster_console}" \
+  "APPS_DOMAIN=${apps_domain}" \
+  "CLUSTER_LOG_FORWARDER_NAMESPACE=${CLUSTER_LOG_FORWARDER_NAMESPACE}" \
+  "CLUSTER_LOG_FORWARDER_NAME=${CLUSTER_LOG_FORWARDER_NAME}" \
+  "LOKISTACK_NAMESPACE=${LOKISTACK_NAMESPACE}" \
+  "LOKISTACK_NAME=${LOKISTACK_NAME}" \
+  "TROUBLESHOOTING_PANEL_READY=${troubleshooting_panel_ready}" \
+  "PORTAL_LOCALE=zh"
+
+oc_cmd rollout restart deployment/coo-observe-portal \
+  deployment/coo-observe-portal-zh -n "${PORTAL_NS}"
 
 verify_args=()
 [[ "${ENABLE_SHARED}" == true ]] && verify_args+=(--expect-shared)

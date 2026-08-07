@@ -20,6 +20,10 @@ to a global Skill directory.
    oc whoami --show-console
    ```
 
+   The installer validates OpenShift 4.20 through 4.22 explicitly. Other
+   OpenShift 4.x minors continue with a warning and capability checks; an
+   unidentifiable or non-OpenShift version fails closed.
+
 2. Read [ownership-and-phases.md](references/ownership-and-phases.md) before
    touching cluster-scoped or shared resources.
 
@@ -69,10 +73,18 @@ to a global Skill directory.
   label `wzh.openshift.io/owner=coo-observe-project` is present.
 - Create application, Network Demo, Portal source, and Portal asset ConfigMaps
   from repository files; do not hand-edit their live data.
-- Generate a fresh Portal OAuth cookie Secret on every new cluster. Never back
-  up or reuse Secret payloads, bound tokens, kubeconfigs, registry credentials,
+- Generate distinct fresh OAuth cookie Secrets for the English and Chinese
+  Portals on every new cluster. Never back up or reuse Secret payloads, bound tokens, kubeconfigs, registry credentials,
   or environment access credentials.
 - Derive `CONSOLE_URL` and `APPS_DOMAIN` from `oc whoami --show-console`.
+- Keep platform-specific behavior capability-gated. The shared Demo feature set
+  must remain installable on both OpenShift 4.20 and 4.22; do not add a 4.22-only
+  CR field without detecting its API/schema and providing a 4.20-safe path.
+- For Demo Logging, discover the highest channel common to the Red Hat
+  `cluster-logging` and `loki-operator` PackageManifests. Keep both operators
+  on the same major/minor, reject downgrade or jumps beyond N+2, and never
+  mutate a foreign Subscription. Use `LOGGING_CHANNEL=stable-X.Y` only for an
+  explicit supported pin.
 - Apply Perses Dashboard/Datasource only after `UIPlugin/monitoring` creates the
   Perses CRDs.
 - A full shared installation must ensure a compatible

@@ -12,11 +12,11 @@ UIPlugin、FlowCollector、ClusterLogForwarder 等共享资源。
 |---|---|
 | `manifests/00-*.yaml` | 实验 Namespace、Quota、LimitRange |
 | `manifests/05-core-operators.yaml` | 可选安装 COO、OTel、Tempo Operator；Operator Namespace 仅在不存在时创建 |
-| `manifests/06-09*.yaml` | Loki Operator、隔离 Demo MinIO、LokiStack、Logging Operator |
+| `manifests/06-09*.yaml` | Loki Operator、先建立并等待 Quota 的隔离 Demo MinIO、LokiStack、Logging Operator |
 | `manifests/11-logging-pipeline.yaml` | 只采集实验 Namespace 的 ClusterLogForwarder 与 Logging UIPlugin |
 | `manifests/10-20*.yaml` | Tempo、OTel、应用、UWM、Tracing RBAC |
 | `manifests/25-28*.yaml` | 可选 NetObserv Operator、FlowCollector、Demo、FlowMetric；Operator Namespace 不会被重写 |
-| `manifests/30-*.yaml` | OAuth Portal、Service、Route、RBAC |
+| `manifests/30-*.yaml` | 英文/中文 OAuth Portal、独立 Service/Route/Cookie、共享只读 RBAC |
 | `manifests/14-troubleshooting-uiplugin.yaml` | COO Troubleshooting Panel 与 Korrel8r 的源 CR |
 | `manifests/40-42*.yaml` | monitoring UIPlugin、Perses Datasource、Dashboard |
 | `app/` | 应用与 Network Demo 的 ConfigMap 源文件 |
@@ -29,6 +29,12 @@ UIPlugin、FlowCollector、ClusterLogForwarder 等共享资源。
 | `.agents/skills/install-coo-observability/` | 项目内 Codex 安装 Skill |
 
 ## 2. 前置条件
+
+安装器会读取 `ClusterVersion/version`。当前发行包在 OpenShift 4.20、4.21
+和 4.22 范围内执行正式兼容性检查；4.20.32 与 4.22.8 已完成真实集群安装和
+幂等复跑。范围以外的 OpenShift 4.x 不会被硬编码阻断，但会显示明确警告并继续
+执行 API、CRD、StorageClass 和共享对象能力检查。无法识别为 OpenShift 4.x 时
+会失败关闭，避免把普通 Kubernetes 集群误当作受支持目标。
 
 - OpenShift 集群管理员权限；
 - `oc`、`jq`、`openssl`、`python`；
@@ -47,8 +53,16 @@ UIPlugin、FlowCollector、ClusterLogForwarder 等共享资源。
 | Red Hat build of OpenTelemetry | `opentelemetry-product` | `stable` |
 | Tempo Operator | `tempo-product` | `stable` |
 | Network Observability Operator | `netobserv-operator` | `stable` |
-| OpenShift Logging | `cluster-logging` | `stable-6.4` |
-| Loki Operator | `loki-operator` | `stable-6.4` |
+| OpenShift Logging | `cluster-logging` | 目标 Catalog 中最高共同 `stable-X.Y` |
+| Loki Operator | `loki-operator` | 与 OpenShift Logging 完全相同 |
+
+Logging channel 选择遵循以下规则：安装器读取目标集群
+`PackageManifest/cluster-logging` 与 `PackageManifest/loki-operator`，默认选择两者
+共同提供的最高 `stable-X.Y`。`LOGGING_CHANNEL` 可显式固定到共同 channel。已有
+Subscription 不允许降级，两者 channel 不一致时停止，跨越超过 N+2 时要求分阶段
+升级；非本项目拥有的 Subscription 只在 channel 已兼容时复用，绝不接管或改写。
+Operator 安装可能触发 Catalog 短暂刷新，因此选择器会等待两个 PackageManifest
+共同 channel 稳定出现，而不会把瞬时空列表误报成不兼容。
 
 完整 Demo 会自动创建隔离 MinIO、随机 Secret 和 `1x.demo` LokiStack，解决
 clean cluster 上没有聚合日志的问题。它只用于短期演示，不是生产日志架构。
@@ -71,7 +85,11 @@ oc whoami --show-console
 ./uninstall.sh
 ```
 
-根目录入口会保存输出到 `run-logs/`。完整安装入口默认启用 Operator 安装和
+根目录入口会优先保存输出到 `run-logs/`。如果安装包目录为只读（例如由
+`root` 解压后交给普通运维用户执行），入口会自动回退到权限隔离的
+`${TMPDIR:-/tmp}/coo-observe-run-logs.<uid>.*` 目录，并打印实际路径。也可通过
+`COO_LOG_DIR` 明确指定可写目录；指定目录不可写时安装会直接失败。
+完整安装入口默认启用 Operator 安装和
 经过冲突保护的共享能力；卸载入口删除 Demo Namespace 和本项目拥有的共享对象，
 但保留可能被其他业务复用的 Operator。
 
@@ -121,7 +139,9 @@ scripts/install.sh --skip-network --skip-perses
 
 - `--skip-network`：目标不支持 UDN，或已有 FlowCollector 不能变更；
 - `--skip-perses`：目标不允许启用共享 monitoring UIPlugin；
-- `--install-demo-logging`：安装隔离 Logging 6.4、LokiStack 和 Demo MinIO；
+- `--install-demo-logging`：从 Red Hat Catalog 选择 Logging/Loki 共同的最新
+  `stable-X.Y`，安装隔离 LokiStack 和 Demo MinIO；可用
+  `LOGGING_CHANNEL=stable-X.Y` 显式固定；
 - 不传 `--enable-shared-changes`：不修改共享 UIPlugin、FlowCollector 或
   ClusterLogForwarder。
 
@@ -138,10 +158,14 @@ scripts/install.sh --skip-network --skip-perses
 7. 若显式复用外部 ClusterLogForwarder，只追加 `coo-observe-lab`，并先保存完整 YAML；
 8. 可选创建 FlowCollector、Slice、Network Demo 和 FlowMetric；
 9. 可选启用 monitoring UIPlugin，等待 Perses CRD 后再创建 Datasource/Dashboard；
-10. 从 `portal/server.py` 和 `portal/assets/` 创建 Portal ConfigMap；
-11. 生成新的随机 OAuth cookie Secret，不复用旧集群 Secret；
+10. 从 `portal/server.py`、`portal/localization.py` 和 `portal/assets/` 以完整
+    create/replace 方式生成共享 Portal ConfigMap，避免大截图资产触发
+    `last-applied-configuration` annotation 大小限制；
+11. 创建 `PORTAL_LOCALE=en` 英文 Portal 和 `PORTAL_LOCALE=zh` 中文 Portal，并为两者生成互不复用的随机 OAuth cookie Secret；
 12. 从 `oc whoami --show-console` 自动注入 `CONSOLE_URL` 和 `APPS_DOMAIN`；
-13. 等待 rollout，并通过 Loki gateway 执行真实 authenticated LogQL 验证。
+13. 等待两套 Portal rollout，验证实际 HTML 语言标记与标题，并通过 Loki gateway
+    执行真实 authenticated LogQL 验证；若当前管理员使用客户端证书而没有 bearer
+    token，验证器会申请一个仅具应用日志读取权限的 10 分钟 bound token，且不会保存或输出。
 
 ## 6. 为什么 Perses 被拆成 40、41、42 三个阶段
 

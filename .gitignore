@@ -1,20 +1,11 @@
 # AI-Author: Codex (OpenAI model not exposed by runtime)
 
-# Private environment and requirement inputs
-wzh-assets/
-
-# Local automation and browser scratch state
-.ansible/
-.playwright-cli/
+# Installer runtime and cluster-derived output
+run-logs/
+backups/
 output/
 
-# Installer runtime output
-run-logs/
-
-# Cluster-derived snapshots
-backups/
-
-# Python bytecode, test caches, and coverage output
+# Python bytecode, tests, and coverage
 __pycache__/
 *.py[cod]
 *$py.class
@@ -55,7 +46,7 @@ credentials.*
 id_rsa*
 id_ed25519*
 
-# Dependency and general scratch output
+# Dependencies and scratch files
 node_modules/
 .cache/
 *.tmp

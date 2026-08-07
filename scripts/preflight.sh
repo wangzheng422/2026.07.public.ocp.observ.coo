@@ -16,7 +16,7 @@ Usage: scripts/preflight.sh [options]
 
 Options:
   --install-operators       Allow missing COO, OTel, Tempo, and NetObserv CRDs.
-  --install-demo-logging    Bootstrap isolated Logging 6.4, LokiStack, and
+  --install-demo-logging    Bootstrap isolated latest common Logging/Loki, and
                             Demo S3-compatible storage when no backend exists.
   --enable-shared-changes   Validate cluster-scoped UIPlugin/FlowCollector changes.
   --skip-network            Skip Network Observability prerequisites.
@@ -47,6 +47,7 @@ oc_cmd whoami >/dev/null
 log "Cluster: $(oc_cmd whoami --show-server)"
 log "Console: $(console_url)"
 log "User: $(oc_cmd whoami)"
+validate_ocp_version
 
 if [[ "$(oc_cmd auth can-i '*' '*' --all-namespaces)" != "yes" ]]; then
   die "Cluster-admin-equivalent permissions are required"
@@ -128,6 +129,7 @@ if [[ "${INSTALL_OPERATORS}" == true ]]; then
 fi
 
 if [[ "${INSTALL_DEMO_LOGGING}" == true ]]; then
+  select_logging_channel
   check_operator_namespace "${LOKI_OPERATOR_NS}" \
     loki-operator loki-operator loki-operator
   check_operator_namespace "${LOGGING_NS}" \

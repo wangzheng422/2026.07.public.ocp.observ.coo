@@ -20,7 +20,7 @@ metadata:
     app.kubernetes.io/part-of: coo-observe-explorer
     wzh.openshift.io/owner: coo-observe-project
 spec:
-  channel: stable-6.4
+  channel: __LOGGING_CHANNEL__
   installPlanApproval: Automatic
   name: loki-operator
   source: redhat-operators
